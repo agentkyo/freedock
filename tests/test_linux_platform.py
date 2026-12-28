@@ -46,7 +46,9 @@ def test_set_volume_pactl_fallback():
     with patch("shutil.which", side_effect=lambda x: "/usr/bin/pactl" if x == "pactl" else None), \
          patch("subprocess.run") as run:
         linux.set_volume(0.65)
-        run.assert_called_once_with(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "65%"], check=False)
+        assert run.call_count == 1
+        assert run.call_args.args[0] == ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "65%"]
+        assert "env" in run.call_args.kwargs
 
 
 def test_in_terminal_linux_prefers_modern_terminals():
@@ -63,3 +65,24 @@ def test_read_linux_temps_extracts_cpu_and_gpu():
     with patch("psutil.sensors_temperatures", return_value=fake, create=True):
         cpu_t, gpu_t = system_stats.read_linux_temps()
         assert cpu_t == 62.5 and gpu_t == 54.0
+
+
+def test_host_env_strips_appimage_ld_library_path():
+    dirty = {
+        "PATH": "/usr/bin",
+        "LD_LIBRARY_PATH": "/tmp/.mount_FreeDoABC/usr/bin/FreeDock/_internal:/usr/local/lib",
+        "FREEDOCK_ORIG_LD_LIBRARY_PATH": "/usr/local/lib",
+        "QT_PLUGIN_PATH": "/tmp/.mount_FreeDoABC/qt",
+    }
+    with patch.dict("os.environ", dirty, clear=True):
+        clean = linux.host_env()
+        assert clean["LD_LIBRARY_PATH"] == "/usr/local/lib"
+        assert "QT_PLUGIN_PATH" not in clean
+
+    dirty_no_orig = {
+        "PATH": "/usr/bin",
+        "LD_LIBRARY_PATH": "/tmp/.mount_FreeDoABC/usr/bin/FreeDock/_internal",
+    }
+    with patch.dict("os.environ", dirty_no_orig, clear=True):
+        clean2 = linux.host_env()
+        assert "LD_LIBRARY_PATH" not in clean2

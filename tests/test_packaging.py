@@ -5,8 +5,9 @@ from unittest.mock import patch
 from freedock import __version__, cli
 
 
-def test_version_is_0_4_1():
-    assert __version__ == "0.4.1"
+def test_version_matches_pyproject():
+    toml = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'version = "{__version__}"' in toml
 
 
 def test_setup_linux_writes_desktop_and_icon(tmp_path, monkeypatch):

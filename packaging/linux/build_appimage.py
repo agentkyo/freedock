@@ -100,6 +100,7 @@ def main() -> int:
     apprun = APPDIR / "AppRun"
     apprun.write_text(
         "#!/usr/bin/env bash\n"
+        "export FREEDOCK_ORIG_LD_LIBRARY_PATH=\"${LD_LIBRARY_PATH:-}\"\n"
         "HERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\n"
         "exec \"$HERE/usr/bin/FreeDock/FreeDock\" \"$@\"\n",
         encoding="utf-8",

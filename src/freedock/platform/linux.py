@@ -12,6 +12,36 @@ from .keys import parse_combo
 
 log = logging.getLogger(__name__)
 
+
+def host_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment safe for launching host OS binaries from inside a PyInstaller AppImage.
+
+    PyInstaller prepends its bundled Ubuntu ``_internal`` directory to ``LD_LIBRARY_PATH``, which
+    causes host tools like ``wpctl``, ``pactl``, ``paplay``, and ``hyprctl`` to link mismatched
+    libraries and hang or crash on Arch/Omarchy/Fedora/openSUSE.
+    """
+    env = dict(os.environ)
+    orig = env.get("FREEDOCK_ORIG_LD_LIBRARY_PATH")
+    if orig is not None:
+        if orig:
+            env["LD_LIBRARY_PATH"] = orig
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    elif "LD_LIBRARY_PATH" in env:
+        parts = [p for p in env["LD_LIBRARY_PATH"].split(":")
+                 if p and "/tmp/.mount_" not in p and "/_internal" not in p]
+        if parts:
+            env["LD_LIBRARY_PATH"] = ":".join(parts)
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    for k in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"):
+        if k in env and ("/tmp/.mount_" in env[k] or "/_internal" in env[k]):
+            env.pop(k, None)
+    if extra:
+        env.update(extra)
+    return env
+
+
 _UI = None
 _ecodes = None
 
@@ -88,7 +118,7 @@ def press_combo(combo: str | list[str], hold_ms: int = 30) -> None:
 def type_text(text: str) -> None:
     for tool, args in (("wtype", [text]), ("ydotool", ["type", text]), ("xdotool", ["type", "--", text])):
         if shutil.which(tool):
-            subprocess.run([tool, *args], check=False)
+            subprocess.run([tool, *args], check=False, env=host_env())
             return
     # last resort: US-layout ASCII through uinput
     shifted = {'"': "quote", ":": "semicolon", "<": "comma", ">": "period", "?": "slash", "!": "1",
@@ -115,18 +145,18 @@ def scroll(steps: int, horizontal: bool = False) -> None:
 
 
 def open_target(target: str) -> None:
-    subprocess.Popen(["xdg-open", target], start_new_session=True,
+    subprocess.Popen(["xdg-open", target], start_new_session=True, env=host_env(),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def launch(path: str, args: str = "", cwd: str | None = None) -> None:
     import shlex
-    subprocess.Popen([path, *shlex.split(args)], cwd=cwd or None, start_new_session=True,
+    subprocess.Popen([path, *shlex.split(args)], cwd=cwd or None, start_new_session=True, env=host_env(),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def run_command(cmd: str) -> None:
-    subprocess.Popen(cmd, shell=True, start_new_session=True,
+    subprocess.Popen(cmd, shell=True, start_new_session=True, env=host_env(),
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -157,7 +187,7 @@ def foreground_process() -> str | None:
 
     def _run_json(cmd: list[str]) -> dict | None:
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=1).stdout
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=1, env=host_env()).stdout
             data = json.loads(out) if out.strip() else None
             return data if isinstance(data, dict) else None
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -210,20 +240,24 @@ def foreground_process() -> str | None:
 
 # ------------------------------------------------------------------------- audio
 def _wpctl(*args: str) -> str:
-    return subprocess.run(["wpctl", *args], capture_output=True, text=True, timeout=2).stdout
+    return subprocess.run(["wpctl", *args], capture_output=True, text=True, timeout=2, env=host_env()).stdout
 
 
 def _get(target: str) -> tuple[float | None, bool | None]:
     if shutil.which("wpctl"):
-        out = _wpctl("get-volume", target)
-        m = re.search(r"Volume:\s*([\d.]+)", out)
-        if m:
-            return float(m.group(1)), "MUTED" in out
+        try:
+            out = _wpctl("get-volume", target)
+            m = re.search(r"Volume:\s*([\d.]+)", out)
+            if m:
+                return float(m.group(1)), "MUTED" in out
+        except (OSError, subprocess.SubprocessError):
+            pass
     if shutil.which("pactl"):
         kind = "sink" if "SINK" in target else "source"
         dflt = f"@DEFAULT_{kind.upper()}@"
-        vol = subprocess.run(["pactl", f"get-{kind}-volume", dflt], capture_output=True, text=True).stdout
-        mute = subprocess.run(["pactl", f"get-{kind}-mute", dflt], capture_output=True, text=True).stdout
+        env = host_env({"LC_ALL": "C"})
+        vol = subprocess.run(["pactl", f"get-{kind}-volume", dflt], capture_output=True, text=True, timeout=2, env=env).stdout
+        mute = subprocess.run(["pactl", f"get-{kind}-mute", dflt], capture_output=True, text=True, timeout=2, env=env).stdout
         m = re.search(r"(\d+)%", vol)
         if m:
             return int(m.group(1)) / 100, "yes" in mute
@@ -242,7 +276,8 @@ def change_volume(step: float) -> None:
     if shutil.which("wpctl"):
         _wpctl("set-volume", "-l", "1.0", SINK, pct)
     elif shutil.which("pactl"):
-        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{'+' if step > 0 else '-'}{abs(step) * 100:.0f}%"])
+        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{'+' if step > 0 else '-'}{abs(step) * 100:.0f}%"],
+                       check=False, env=host_env())
     else:
         press_combo("volumeup" if step > 0 else "volumedown")
 
@@ -252,14 +287,15 @@ def set_volume(level: float) -> None:
     if shutil.which("wpctl"):
         _wpctl("set-volume", SINK, f"{clamped:.2f}")
     elif shutil.which("pactl"):
-        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{round(clamped * 100)}%"], check=False)
+        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{round(clamped * 100)}%"],
+                       check=False, env=host_env())
 
 
 def toggle_mute() -> None:
     if shutil.which("wpctl"):
         _wpctl("set-mute", SINK, "toggle")
     elif shutil.which("pactl"):
-        subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+        subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"], check=False, env=host_env())
     else:
         press_combo("mute")
 
@@ -272,7 +308,7 @@ def toggle_mic() -> None:
     if shutil.which("wpctl"):
         _wpctl("set-mute", SOURCE, "toggle")
     elif shutil.which("pactl"):
-        subprocess.run(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"])
+        subprocess.run(["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"], check=False, env=host_env())
 
 
 def mic_level() -> float | None:
@@ -284,7 +320,8 @@ def change_mic_volume(step: float) -> None:
     if shutil.which("wpctl"):
         _wpctl("set-volume", "-l", "1.0", SOURCE, pct)
     elif shutil.which("pactl"):
-        subprocess.run(["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{'+' if step > 0 else '-'}{abs(step) * 100:.0f}%"])
+        subprocess.run(["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{'+' if step > 0 else '-'}{abs(step) * 100:.0f}%"],
+                       check=False, env=host_env())
 
 
 def set_capture_level(name_part: str, db: float = 0.0, timeout: float = 5.0) -> list:
@@ -314,10 +351,10 @@ def _refresh_outputs() -> None:
     try:
         if not shutil.which("pactl"):
             return
-        text = subprocess.run(["pactl", "list", "sinks"], capture_output=True, text=True, timeout=3,
-                              env={**os.environ, "LC_ALL": "C"}).stdout
+        env = host_env({"LC_ALL": "C"})
+        text = subprocess.run(["pactl", "list", "sinks"], capture_output=True, text=True, timeout=3, env=env).stdout
         default = subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True,
-                                 timeout=2).stdout.strip()
+                                 timeout=2, env=env).stdout.strip()
         _outputs_cache.update(list=parse_pactl_sinks(text), default=default or None)
     except (OSError, subprocess.SubprocessError) as exc:
         log.debug("pactl: %s", exc)
@@ -344,13 +381,15 @@ def set_default_output(dev_id: str, comms: bool = False, timeout: float = 3.0) -
     """Default sink + move the streams already playing (PulseAudio leaves them on the old sink)."""
     if not shutil.which("pactl"):
         return False
+    env = host_env()
     try:
-        ok = subprocess.run(["pactl", "set-default-sink", dev_id], timeout=timeout).returncode == 0
+        ok = subprocess.run(["pactl", "set-default-sink", dev_id], timeout=timeout, env=env).returncode == 0
         streams = subprocess.run(["pactl", "list", "short", "sink-inputs"], capture_output=True, text=True,
-                                 timeout=timeout).stdout
+                                 timeout=timeout, env=env).stdout
         for line in streams.splitlines():
-            if line.split():
-                subprocess.run(["pactl", "move-sink-input", line.split()[0], dev_id], timeout=timeout)
+            parts = line.split()
+            if parts and "freedock_virtual_mic" not in line:
+                subprocess.run(["pactl", "move-sink-input", parts[0], dev_id], timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         log.warning("cannot switch the output to %s: %s", dev_id, exc)
         return False

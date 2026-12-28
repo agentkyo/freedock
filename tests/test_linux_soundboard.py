@@ -29,4 +29,17 @@ def test_cable_capture_name_linux():
 def test_teardown_linux_virtual_cable_unloads_module():
     with patch("shutil.which", return_value="/usr/bin/pactl"), patch("subprocess.run") as run:
         mixer.teardown_linux_virtual_cable(42)
-        run.assert_called_once_with(["pactl", "unload-module", "42"], capture_output=True, text=True, timeout=3, check=False)
+        assert run.call_count == 1
+        assert run.call_args.args[0] == ["pactl", "unload-module", "42"]
+
+
+def test_paplay_stream_command_and_monitor_default():
+    cmd_local = mixer._paplay_cmd(device=None, client_name="FreeDock-Local")
+    assert "--device" not in " ".join(cmd_local)
+    assert "--client-name=FreeDock-Local" in cmd_local
+    assert "--format=float32le" in cmd_local
+    cmd_mic = mixer._paplay_cmd(device="freedock_virtual_mic", client_name="FreeDock-Mic")
+    assert "--device=freedock_virtual_mic" in cmd_mic
+    assert "--client-name=FreeDock-Mic" in cmd_mic
+    m = mixer.Mixer(library=None)
+    assert m.cfg["monitor"] is True

@@ -44,18 +44,27 @@ CABLES = ("CABLE Input", "CABLE In 16ch", "Voicemeeter Input", "VoiceMeeter Inpu
           "Steam Streaming Microphone", LINUX_VIRTUAL_DESC, LINUX_VIRTUAL_DESC.replace(" ", "_"), LINUX_VIRTUAL_SINK)
 
 
+def _linux_host_env() -> dict[str, str] | None:
+    if not sys.platform.startswith("linux"):
+        return None
+    from ..platform.linux import host_env
+    return host_env()
+
+
 def ensure_linux_virtual_cable() -> int | None:
     """Create a PipeWire/PulseAudio virtual null-sink if not already present. Returns loaded module ID or None."""
     if not shutil.which("pactl"):
         return None
+    env = _linux_host_env()
     try:
-        out = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=3, check=False).stdout
+        out = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True,
+                             timeout=3, check=False, env=env).stdout
         if LINUX_VIRTUAL_SINK in out:
             return None
         res = subprocess.run(
             ["pactl", "load-module", "module-null-sink", f"sink_name={LINUX_VIRTUAL_SINK}",
              f'sink_properties=device.description="{LINUX_VIRTUAL_DESC}"'],
-            capture_output=True, text=True, timeout=3, check=False,
+            capture_output=True, text=True, timeout=3, check=False, env=env,
         )
         if res.returncode == 0 and res.stdout.strip().isdigit():
             return int(res.stdout.strip())
@@ -64,14 +73,107 @@ def ensure_linux_virtual_cable() -> int | None:
     return None
 
 
+def ensure_linux_mic_loopback() -> int | None:
+    """Route the default Linux microphone into freedock_virtual_mic via PipeWire/PulseAudio module-loopback."""
+    if not shutil.which("pactl"):
+        return None
+    env = _linux_host_env()
+    try:
+        default_src = subprocess.run(["pactl", "get-default-source"], capture_output=True, text=True,
+                                     timeout=2, check=False, env=env).stdout.strip()
+        if not default_src or LINUX_VIRTUAL_SINK in default_src:
+            return None
+        mods = subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True,
+                              timeout=3, check=False, env=env).stdout
+        if "module-loopback" in mods and f"sink={LINUX_VIRTUAL_SINK}" in mods:
+            return None
+        res = subprocess.run(
+            ["pactl", "load-module", "module-loopback", f"source={default_src}",
+             f"sink={LINUX_VIRTUAL_SINK}", "latency_msec=20"],
+            capture_output=True, text=True, timeout=3, check=False, env=env,
+        )
+        if res.returncode == 0 and res.stdout.strip().isdigit():
+            return int(res.stdout.strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug("linux mic loopback failed: %s", exc)
+    return None
+
+
 def teardown_linux_virtual_cable(module_id: int | None) -> None:
-    """Unload a previously created PipeWire/PulseAudio virtual sink module."""
+    """Unload a previously created PipeWire/PulseAudio module."""
     if module_id is None or not shutil.which("pactl"):
         return
     try:
-        subprocess.run(["pactl", "unload-module", str(module_id)], capture_output=True, text=True, timeout=3, check=False)
+        subprocess.run(["pactl", "unload-module", str(module_id)], capture_output=True, text=True,
+                       timeout=3, check=False, env=_linux_host_env())
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def _paplay_cmd(device: str | None, client_name: str) -> list[str]:
+    cmd = [
+        "paplay", "--raw", f"--rate={SAMPLE_RATE}", f"--channels={CHANNELS}",
+        "--format=float32le", "--latency-msec=30", f"--client-name={client_name}",
+    ]
+    if device:
+        cmd.append(f"--device={device}")
+    return cmd
+
+
+class _PaplayStream:
+    """PipeWire/PulseAudio output stream via ``paplay --raw`` (avoids AppImage ALSA plugin mismatches)."""
+
+    def __init__(self, device: str | None, client_name: str, callback):
+        self.device = device
+        self.client_name = client_name
+        self.callback = callback
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._proc = subprocess.Popen(
+            _paplay_cmd(self.device, self.client_name),
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=_linux_host_env(),
+        )
+        self._thread = threading.Thread(target=self._feed, name=f"paplay-{self.client_name}", daemon=True)
+        self._thread.start()
+
+    def _feed(self) -> None:
+        buf = np.zeros((BLOCK, CHANNELS), dtype=np.float32)
+        block_s = BLOCK / SAMPLE_RATE
+        next_t = time.monotonic()
+        while not self._stop.is_set() and self._proc is not None and self._proc.poll() is None:
+            buf.fill(0.0)
+            self.callback(buf, BLOCK, None, None)
+            try:
+                assert self._proc.stdin is not None
+                self._proc.stdin.write(buf.tobytes())
+                self._proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                break
+            next_t += block_s
+            wait = next_t - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            elif wait < -0.1:
+                next_t = time.monotonic()
+
+    def abort(self) -> None:
+        self._stop.set()
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+                proc.terminate()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        self.abort()
 
 
 @dataclass
@@ -112,7 +214,7 @@ def soft_clip(x: np.ndarray) -> np.ndarray:
 class Mixer:
     def __init__(self, library, config: dict | None = None):
         self.lib = library
-        self.cfg: dict = {"cable": "", "mic": "", "passthrough": True, "monitor": False, "monitor_volume": 0.6,
+        self.cfg: dict = {"cable": "", "mic": "", "passthrough": True, "monitor": True, "monitor_volume": 0.8,
                           "volume": 0.8, "mic_gain": 1.0}
         self.cfg.update(config or {})
         self._lock = threading.Lock()
@@ -130,6 +232,7 @@ class Mixer:
         self._started = False
         self._house: threading.Thread | None = None
         self._linux_cable_module: int | None = None
+        self._linux_loopback_module: int | None = None
 
     # ---------------------------------------------------------------- devices
     def _sounddevice(self):
@@ -247,13 +350,33 @@ class Mixer:
         with PA_LOCK:
             self._close_mic_bus()
             self._close_local()
+        if self._linux_loopback_module is not None:
+            teardown_linux_virtual_cable(self._linux_loopback_module)
+            self._linux_loopback_module = None
         if self._linux_cable_module is not None:
             teardown_linux_virtual_cable(self._linux_cable_module)
             self._linux_cable_module = None
 
+    def _use_linux_paplay(self) -> bool:
+        return sys.platform.startswith("linux") and bool(shutil.which("paplay")) and not os.environ.get("FREEDOCK_NO_AUDIO")
+
     def _open_mic_bus(self) -> None:
-        sd = self._sounddevice()
         self.status.update(cable=None, mic=None, error=None, passthrough=False)
+        if self._use_linux_paplay() and not (self.cfg.get("cable") or "").strip():
+            try:
+                self._cable_stream = _PaplayStream(LINUX_VIRTUAL_SINK, "FreeDock-Mic", self._cable_cb)
+                self._cable_stream.start()
+                self.status["cable"] = LINUX_VIRTUAL_DESC
+                if self.cfg.get("passthrough", True):
+                    self._linux_loopback_module = ensure_linux_mic_loopback()
+                    self.status["passthrough"] = True
+                    self.status["mic"] = "PipeWire Default Mic"
+                log.info("soundboard: PipeWire virtual mic active -> %s (+ sounds)", LINUX_VIRTUAL_SINK)
+                return
+            except Exception as exc:  # noqa: BLE001
+                log.warning("soundboard: paplay virtual mic failed (%s), falling back to PortAudio", exc)
+                self._cable_stream = None
+        sd = self._sounddevice()
         try:
             cable = self.find_cable()
         except Exception as exc:  # noqa: BLE001 - PortAudio init failure
@@ -332,6 +455,16 @@ class Mixer:
     def _open_local(self) -> bool:
         if self._local_stream is not None:
             return True
+        if self._use_linux_paplay():
+            try:
+                # No --device: PipeWire/PulseAudio always routes FreeDock-Local to the active default sink
+                # (e.g. Odyssey G93SD or Astro A50 Game) and follows live output switches automatically.
+                self._local_stream = _PaplayStream(None, "FreeDock-Local", self._local_cb)
+                self._local_stream.start()
+                return True
+            except Exception as exc:  # noqa: BLE001
+                log.warning("soundboard: paplay local output failed: %s", exc)
+                self._local_stream = None
         sd = self._sounddevice()
         try:
             dev = self._local_device if self._local_device is not None else self._default("output")

@@ -40,7 +40,7 @@ class Settings:
         "enabled": True, "strip": "events", "native_chroma": [], "off": [], "idle": "screen", "rev_strip": False})
     cs2: dict[str, Any] = field(default_factory=lambda: {"port": 47812, "token": ""})
     soundboard: dict[str, Any] = field(default_factory=lambda: {
-        "cable": "", "mic": "", "passthrough": True, "monitor": False, "monitor_volume": 0.6,
+        "cable": "", "mic": "", "passthrough": True, "monitor": True, "monitor_volume": 0.8,
         "volume": 0.8, "mic_gain": 1.0})
     updates: dict[str, Any] = field(default_factory=lambda: {
         "enabled": True, "auto_download": True, "channel": "stable", "last_check": 0})
