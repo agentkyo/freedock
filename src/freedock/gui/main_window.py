@@ -298,17 +298,31 @@ class SettingsDialog(QDialog):
         weather = QWidget()
         f2 = QFormLayout(weather)
         f2.setSpacing(10)
-        self.city = QLineEdit(s.weather.get("city") or "")
+        wcfg = s.weather or {}
+        self.city = QLineEdit(wcfg.get("city") or "")
         find = QPushButton(tr("ui.find_city"))
         wrow = QHBoxLayout()
         wrow.addWidget(self.city, 1)
         wrow.addWidget(find)
         f2.addRow(tr("ui.city"), wrow)
-        self.coords = QLabel(self._coords_text(s.weather.get("lat"), s.weather.get("lon")))
+        self.coords = QLabel(self._coords_text(wcfg.get("lat"), wcfg.get("lon")))
         self.coords.setObjectName("muted")
         f2.addRow("", self.coords)
-        self._lat, self._lon = s.weather.get("lat"), s.weather.get("lon")
+        self._lat, self._lon = wcfg.get("lat"), wcfg.get("lon")
         find.clicked.connect(self._geocode)
+        self.weather_refresh = QSpinBox()
+        self.weather_refresh.setRange(5, 120)
+        self.weather_refresh.setSuffix(" min")
+        self.weather_refresh.setValue(int(wcfg.get("refresh_minutes", 15)))
+        f2.addRow(tr("weather.refresh"), self.weather_refresh)
+        self.weather_alert = QCheckBox(tr("weather.storm_alert"))
+        self.weather_alert.setChecked(bool(wcfg.get("storm_alert", True)))
+        f2.addRow("", self.weather_alert)
+        self.weather_alert_hours = QSpinBox()
+        self.weather_alert_hours.setRange(1, 6)
+        self.weather_alert_hours.setSuffix(" h")
+        self.weather_alert_hours.setValue(int(wcfg.get("alert_hours", 3)))
+        f2.addRow(tr("weather.alert_hours"), self.weather_alert_hours)
         add_page("cloud-sun", tr("widget.weather"), weather)
 
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
@@ -327,12 +341,13 @@ class SettingsDialog(QDialog):
         return f"{lat:.3f}, {lon:.3f}" if lat is not None and lon is not None else tr("ui.no_location")
 
     def _geocode(self) -> None:
+        from ..net import ssl_context
         q = self.city.text().strip()
         if not q:
             return
         url = "https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + urllib.parse.quote(q)
         try:
-            with urllib.request.urlopen(url, timeout=8) as r:  # noqa: S310
+            with urllib.request.urlopen(url, timeout=8, context=ssl_context()) as r:  # noqa: S310
                 res = (json.load(r).get("results") or [None])[0]
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, APP_NAME, str(exc))
@@ -404,7 +419,14 @@ class SettingsDialog(QDialog):
         lang_changed = self.lang.currentData() != s.language
         s.language = self.lang.currentData()
         s.start_minimized = self.minimized.isChecked()
-        s.weather = {"city": self.city.text().strip(), "lat": self._lat, "lon": self._lon}
+        s.weather = {
+            "city": self.city.text().strip(),
+            "lat": self._lat,
+            "lon": self._lon,
+            "refresh_minutes": self.weather_refresh.value(),
+            "storm_alert": self.weather_alert.isChecked(),
+            "alert_hours": self.weather_alert_hours.value(),
+        }
         s.obs = {"host": self.obs_host.text().strip(), "port": self.obs_port.value(), "password": self.obs_pass.text()}
         s.assetto_controls = self.ac_path.text().strip()
         s.simconnect_dll = self.sc_path.text().strip()

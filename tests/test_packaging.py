@@ -5,8 +5,8 @@ from unittest.mock import patch
 from freedock import __version__, cli
 
 
-def test_version_is_0_4_0():
-    assert __version__ == "0.4.0"
+def test_version_is_0_4_1():
+    assert __version__ == "0.4.1"
 
 
 def test_setup_linux_writes_desktop_and_icon(tmp_path, monkeypatch):

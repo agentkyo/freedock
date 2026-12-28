@@ -640,7 +640,23 @@ class Engine(QObject):
 
     def weather_data(self) -> dict:
         from .integrations.system_stats import weather
-        return weather.poll(self.settings.weather.get("lat"), self.settings.weather.get("lon"))
+        wcfg = self.settings.weather or {}
+        data = weather.poll(
+            wcfg.get("lat"),
+            wcfg.get("lon"),
+            refresh_minutes=int(wcfg.get("refresh_minutes", 15)),
+            alert_hours=int(wcfg.get("alert_hours", 3)),
+        )
+        alert = data.get("alert") if wcfg.get("storm_alert", True) else None
+        sig = (alert["level"], alert["approaching"], alert["in_hours"]) if alert else None
+        prev = getattr(self, "_last_weather_alert", None)
+        if sig != prev:
+            self._last_weather_alert = sig
+            if alert and alert["level"] in ("storm", "heavy_rain"):
+                key = f"weather.alert.{alert['level']}.soon" if alert["approaching"] else f"weather.alert.{alert['level']}.now"
+                msg = tr(key, h=alert["in_hours"])
+                self.notify_event("weather", "error" if alert["level"] == "storm" else "question", msg)
+        return data
 
     # ------------------------------------------------------------------ soundboard
     def sound_library(self):

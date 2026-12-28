@@ -71,6 +71,8 @@ def main() -> int:
         "--collect-submodules", "freedock",
         "--add-data", f"{src / 'assets'}{sep}freedock/assets",
         "--add-data", f"{src / 'locales'}{sep}freedock/locales",
+        "--collect-data", "certifi",
+        "--hidden-import", "certifi",
         "--hidden-import", "PySide6.QtMultimedia",
         "--hidden-import", "evdev",
         "--hidden-import", "hid",

@@ -48,6 +48,8 @@ def main() -> int:
            "--collect-submodules", "freedock",
            "--add-data", f"{src / 'assets'}{sep}freedock/assets",
            "--add-data", f"{src / 'locales'}{sep}freedock/locales",
+           "--collect-data", "certifi",
+           "--hidden-import", "certifi",
            "--hidden-import", "comtypes.stream",
            # soundboard: PortAudio DLL + Qt Multimedia (its bundled FFmpeg decodes MP3/M4A/Opus)
            "--collect-all", "_sounddevice_data",

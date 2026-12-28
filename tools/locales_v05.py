@@ -73,4 +73,16 @@ EXTRA5 = {
                                 "FreeDock {ver} está disponible en GitHub."),
     "update.banner_install": ("Update & Restart", "Atualizar e reiniciar", "Actualizar y reiniciar"),
     "update.release_notes": ("Release notes", "Notas da versão", "Notas de la versión"),
+    # ---- weather refresh & rain/storm alerts
+    "weather.refresh": ("Update every", "Atualizar a cada", "Actualizar cada"),
+    "weather.storm_alert": ("Flash key when rain, heavy rain or storms are detected / approaching",
+                            "Piscar tecla ao detectar chuva, chuva forte ou tempestade se aproximando",
+                            "Parpadear tecla al detectar lluvia, lluvia fuerte o tormenta acercándose"),
+    "weather.alert_hours": ("Approaching alert window", "Antecedência do alerta", "Antelación de la alerta"),
+    "weather.alert.storm.now": ("Storm!", "Tempestade!", "¡Tormenta!"),
+    "weather.alert.storm.soon": ("Storm in {h}h", "Tempestade {h}h", "Tormenta {h}h"),
+    "weather.alert.heavy_rain.now": ("Heavy rain!", "Chuva forte!", "¡Lluvia fuerte!"),
+    "weather.alert.heavy_rain.soon": ("Heavy rain {h}h", "Chuva forte {h}h", "Lluvia fuerte {h}h"),
+    "weather.alert.rain.now": ("Rain", "Chuva", "Lluvia"),
+    "weather.alert.rain.soon": ("Rain in {h}h", "Chuva em {h}h", "Lluvia en {h}h"),
 }

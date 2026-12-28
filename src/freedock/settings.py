@@ -26,7 +26,8 @@ class Settings:
     language: str = ""
     device_serial: str | None = None
     start_minimized: bool = False
-    weather: dict[str, Any] = field(default_factory=lambda: {"lat": None, "lon": None, "city": ""})
+    weather: dict[str, Any] = field(default_factory=lambda: {
+        "lat": None, "lon": None, "city": "", "refresh_minutes": 15, "storm_alert": True, "alert_hours": 3})
     obs: dict[str, Any] = field(default_factory=lambda: {"host": "localhost", "port": 4455, "password": ""})
     assetto_controls: str = ""         # override path to Assetto Corsa cfg/controls.ini
     simconnect_dll: str = ""           # override path to SimConnect.dll
@@ -55,8 +56,8 @@ class Settings:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 for k, v in data.items():
                     if hasattr(s, k):
-                        if k == "updates" and isinstance(v, dict):
-                            s.updates = {**s.updates, **v}
+                        if k in ("updates", "weather") and isinstance(v, dict):
+                            setattr(s, k, {**getattr(s, k), **v})
                         else:
                             setattr(s, k, v)
             except (OSError, ValueError):

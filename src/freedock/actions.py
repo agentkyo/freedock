@@ -212,7 +212,8 @@ def _webhook(engine, a):
                                  data=body.encode() if body else None,
                                  headers={"Content-Type": "application/json", "User-Agent": "FreeDock"})
     try:
-        with urllib.request.urlopen(req, timeout=8):  # noqa: S310 - user-configured URL
+        from .net import ssl_context
+        with urllib.request.urlopen(req, timeout=8, context=ssl_context()):  # noqa: S310 - user-configured URL
             pass
     except Exception as exc:  # noqa: BLE001
         log.warning("webhook failed: %s", exc)

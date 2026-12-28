@@ -151,7 +151,25 @@ def _weather(e, s, c, v):
     w = e.weather_data()
     if not w:
         return v.with_(icon="cloud-off", label=tr("widget.weather.setup"))
-    return v.with_(icon=w["icon"], value=f"{w['temp']:.0f}°", sub=e.settings.weather.get("city") or w["text"],
+    wcfg = e.settings.weather or {}
+    alert = w.get("alert") if wcfg.get("storm_alert", True) else None
+    if alert:
+        lvl = alert["level"]
+        h = alert.get("in_hours") or 0
+        sub_key = f"weather.alert.{lvl}.soon" if alert.get("approaching") else f"weather.alert.{lvl}.now"
+        sym = "⚡" if lvl == "storm" else "🌧" if lvl == "heavy_rain" else "☂"
+        badge = f"{sym}{h}h" if alert.get("approaching") and h else sym
+        return v.with_(
+            icon=alert.get("icon") or w["icon"],
+            value=f"{w['temp']:.0f}°",
+            sub=tr(sub_key, h=h),
+            label="",
+            accent=alert.get("accent") or "#ef4444",
+            badge=badge,
+            active=True,
+            anim="alert",
+        )
+    return v.with_(icon=w["icon"], value=f"{w['temp']:.0f}°", sub=wcfg.get("city") or w["text"],
                    label="", anim="float")
 
 

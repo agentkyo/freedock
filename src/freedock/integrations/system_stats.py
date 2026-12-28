@@ -110,8 +110,63 @@ class SystemStats:
                 return
 
 
+STORM_CODES = {95, 96, 99}
+HEAVY_RAIN_CODES = {65, 75, 81, 82}
+RAIN_CODES = {55, 61, 63, 71, 73, 80}
+
+_ALERT_META = {
+    "storm": ("cloud-lightning", "#ef4444"),
+    "heavy_rain": ("cloud-rain", "#f97316"),
+    "rain": ("cloud-rain", "#38bdf8"),
+}
+_SEVERITY = {"rain": 1, "heavy_rain": 2, "storm": 3}
+
+
+def _code_level(code: int | None) -> str | None:
+    if code is None:
+        return None
+    if code in STORM_CODES:
+        return "storm"
+    if code in HEAVY_RAIN_CODES:
+        return "heavy_rain"
+    if code in RAIN_CODES:
+        return "rain"
+    return None
+
+
+def classify_weather_alert(
+    current_code: int | None,
+    hourly_codes: list | None = None,
+    hourly_probs: list | None = None,
+    alert_hours: int = 3,
+) -> dict | None:
+    """Return a structured alert dict if severe weather/rain is active or approaching within ``alert_hours``."""
+    cur_lvl = _code_level(current_code)
+    if cur_lvl is not None:
+        icon, accent = _ALERT_META[cur_lvl]
+        return {"level": cur_lvl, "approaching": False, "in_hours": 0, "icon": icon, "accent": accent}
+
+    codes = list(hourly_codes or ())
+    probs = list(hourly_probs or ())
+    horizon = max(1, min(6, int(alert_hours or 3)))
+    best: tuple[int, int, str] | None = None  # (severity, -hours, level)
+    for h in range(1, min(horizon + 1, len(codes))):
+        lvl = _code_level(codes[h])
+        if lvl is None and h < len(probs) and probs[h] is not None and float(probs[h]) >= 70.0:
+            lvl = "rain"
+        if lvl is not None:
+            cand = (_SEVERITY[lvl], -h, lvl)
+            if best is None or cand > best:
+                best = cand
+    if best is None:
+        return None
+    _, neg_h, lvl = best
+    icon, accent = _ALERT_META[lvl]
+    return {"level": lvl, "approaching": True, "in_hours": -neg_h, "icon": icon, "accent": accent}
+
+
 class Weather:
-    """Current weather from Open-Meteo (free, no API key). Refreshes every 15 minutes."""
+    """Current weather + short-term rain/storm forecast from Open-Meteo (free, no API key)."""
 
     CODES = {0: ("sun", "Clear"), 1: ("cloud-sun", "Mostly clear"), 2: ("cloud-sun", "Partly cloudy"),
              3: ("cloud", "Overcast"), 45: ("cloud-fog", "Fog"), 48: ("cloud-fog", "Fog"),
@@ -124,32 +179,52 @@ class Weather:
     def __init__(self):
         self.data: dict = {}
         self.where: tuple[float, float] | None = None
+        self._alert_hours: int = 3
         self._last = 0.0
         self._busy = False
 
-    def poll(self, lat, lon) -> dict:
+    def poll(self, lat, lon, refresh_minutes: int = 15, alert_hours: int = 3) -> dict:
         if lat is None or lon is None:
             return {}
-        if (lat, lon) != self.where:
-            self.where, self._last, self.data = (lat, lon), 0.0, {}
-        if time.time() - self._last > 900 and not self._busy:
+        ah = max(1, min(6, int(alert_hours or 3)))
+        if (lat, lon) != self.where or ah != self._alert_hours:
+            self.where, self._alert_hours, self._last, self.data = (lat, lon), ah, 0.0, {}
+        interval_s = max(60, int(refresh_minutes or 15) * 60)
+        if time.time() - self._last >= interval_s and not self._busy:
             self._busy = True
-            threading.Thread(target=self._fetch, args=(lat, lon), daemon=True).start()
+            threading.Thread(target=self._fetch, args=(lat, lon, ah), daemon=True).start()
         return self.data
 
-    def _fetch(self, lat, lon) -> None:
+    def _fetch(self, lat, lon, alert_hours: int = 3) -> None:
+        from ..net import ssl_context
         url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-               "&current=temperature_2m,weather_code,relative_humidity_2m&timezone=auto")
+               "&current=temperature_2m,weather_code,relative_humidity_2m"
+               "&hourly=weather_code,precipitation_probability&forecast_hours=7&timezone=auto")
         try:
-            with urllib.request.urlopen(url, timeout=10) as r:   # noqa: S310 - fixed https host
-                cur = json.load(r)["current"]
-            icon, text = self.CODES.get(int(cur["weather_code"]), ("cloud", ""))
-            self.data = {"temp": cur["temperature_2m"], "humidity": cur.get("relative_humidity_2m"),
-                         "icon": icon, "text": text}
+            with urllib.request.urlopen(url, timeout=10, context=ssl_context()) as r:  # noqa: S310 - fixed https host
+                payload = json.load(r)
+            cur = payload["current"]
+            hourly = payload.get("hourly") or {}
+            code = int(cur["weather_code"])
+            icon, text = self.CODES.get(code, ("cloud", ""))
+            alert = classify_weather_alert(
+                code,
+                hourly.get("weather_code"),
+                hourly.get("precipitation_probability"),
+                alert_hours=alert_hours,
+            )
+            self.data = {
+                "temp": cur["temperature_2m"],
+                "humidity": cur.get("relative_humidity_2m"),
+                "code": code,
+                "icon": icon,
+                "text": text,
+                "alert": alert,
+            }
             self._last = time.time()
         except Exception as exc:  # noqa: BLE001 - offline is normal
             log.info("weather fetch failed: %s", exc)
-            self._last = time.time() - 600   # retry in 5 minutes
+            self._last = time.time() - 600   # retry sooner on transient failure
         finally:
             self._busy = False
 

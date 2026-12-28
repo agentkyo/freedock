@@ -155,7 +155,8 @@ def _select_platform_asset(assets: list, platform: str | None = None) -> tuple[s
 
 def _default_fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=12) as resp:  # noqa: S310 - fixed GitHub API URL
+    from .net import ssl_context
+    with urllib.request.urlopen(req, timeout=12, context=ssl_context()) as resp:  # noqa: S310 - fixed GitHub API URL
         return resp.read()
 
 
@@ -240,7 +241,8 @@ def _sha256_file(path: Path) -> str:
 
 def _default_download(url: str, dest: Path, progress_cb: Callable[[int, int], None] | None) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as resp:  # noqa: S310 - GitHub Releases download
+    from .net import ssl_context
+    with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as resp:  # noqa: S310 - GitHub Releases download
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         with dest.open("wb") as out:

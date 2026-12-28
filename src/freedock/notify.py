@@ -49,6 +49,7 @@ SOURCES: dict[str, Source] = {
     "claude": Source("claude", "Claude", "#d97757", "sparkles"),
     "codex": Source("codex", "Codex", "#10a37f", "square-terminal"),
     "opencode": Source("opencode", "OpenCode", "#f5a623", "code-xml"),
+    "weather": Source("weather", "Weather", "#38bdf8", "cloud-lightning"),
     "custom": Source("custom", "Script", "#5b8cff", "bell"),
 }
 EVENT_COLOR = {"done": "#22c55e", "question": "#f59e0b", "error": "#ef4444"}
