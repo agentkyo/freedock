@@ -41,6 +41,10 @@ class Settings:
     soundboard: dict[str, Any] = field(default_factory=lambda: {
         "cable": "", "mic": "", "passthrough": True, "monitor": False, "monitor_volume": 0.6,
         "volume": 0.8, "mic_gain": 1.0})
+    updates: dict[str, Any] = field(default_factory=lambda: {
+        "enabled": True, "auto_download": True, "channel": "stable", "last_check": 0})
+    favorite_icons: list[str] = field(default_factory=list)
+    recent_icons: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls) -> "Settings":
@@ -51,7 +55,10 @@ class Settings:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 for k, v in data.items():
                     if hasattr(s, k):
-                        setattr(s, k, v)
+                        if k == "updates" and isinstance(v, dict):
+                            s.updates = {**s.updates, **v}
+                        else:
+                            setattr(s, k, v)
             except (OSError, ValueError):
                 pass
         if not s.language:
