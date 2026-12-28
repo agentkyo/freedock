@@ -6,6 +6,7 @@ import webbrowser
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal
+from shiboken6 import isValid as _qt_valid
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QLabel,
                                QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout, QWidget)
 
@@ -128,6 +129,7 @@ class UpdatesPanel(QWidget):
         self.channel.addItem(tr("update.channel.stable"), "stable")
         self.channel.addItem(tr("update.channel.nightly"), "nightly")
         self.channel.setCurrentIndex(max(0, self.channel.findData(ucfg.get("channel", "stable"))))
+        self.channel.currentIndexChanged.connect(lambda _=0: setattr(self, "_last_release", None))
         form.addRow(tr("update.channel"), self.channel)
         c2.addLayout(form)
 
@@ -161,6 +163,12 @@ class UpdatesPanel(QWidget):
         self.check_btn.setEnabled(not busy)
         self.force_btn.setEnabled(not busy)
 
+    def _track_thread(self, th: QThread) -> None:
+        pool = getattr(self.win, "_update_threads", None)
+        if isinstance(pool, list):
+            pool.append(th)
+            th.finished.connect(lambda t=th: pool.remove(t) if t in pool else None)
+
     def check_now(self, force_download: bool = False) -> None:
         if self._check_thread and self._check_thread.isRunning():
             return
@@ -169,9 +177,11 @@ class UpdatesPanel(QWidget):
         self.status_lbl.setText(tr("update.checking"))
         self.progress.setVisible(False)
         ch = self.channel.currentData() or "stable"
-        self._check_thread = UpdateCheckThread(ch, self)
-        self._check_thread.finished_check.connect(self._on_checked)
-        self._check_thread.start()
+        th = UpdateCheckThread(ch, self.win)
+        self._check_thread = th
+        self._track_thread(th)
+        th.finished_check.connect(lambda res: self._on_checked(res) if _qt_valid(self) else None)
+        th.start()
 
     def force_update(self) -> None:
         if self._last_release is not None and self._last_release.asset_url:
@@ -199,16 +209,23 @@ class UpdatesPanel(QWidget):
         self._force_after_check = False
 
     def _start_install(self, release: updater.ReleaseInfo) -> None:
+        kind = updater.detect_install_kind()
+        if kind in (updater.InstallKind.SOURCE, updater.InstallKind.VENV):
+            self.status_lbl.setText(tr("update.source_hint"))
+            webbrowser.open(release.html_url or updater.RELEASES_URL)
+            return
         if self._install_thread and self._install_thread.isRunning():
             return
         self._set_busy(True)
         self.progress.setVisible(True)
         self.progress.setValue(0)
-        self._install_thread = UpdateInstallThread(release, relaunch=True, parent=self)
-        self._install_thread.progress.connect(self._on_progress)
-        self._install_thread.stage.connect(self._on_stage)
-        self._install_thread.finished_install.connect(self._on_installed)
-        self._install_thread.start()
+        th = UpdateInstallThread(release, relaunch=True, parent=self.win)
+        self._install_thread = th
+        self._track_thread(th)
+        th.progress.connect(lambda d, t: self._on_progress(d, t) if _qt_valid(self) else None)
+        th.stage.connect(lambda st: self._on_stage(st) if _qt_valid(self) else None)
+        th.finished_install.connect(lambda ok, msg: self._on_installed(ok, msg) if _qt_valid(self) else None)
+        th.start()
 
     def _on_progress(self, done: int, total: int) -> None:
         pct = int(done * 100 / total) if total > 0 else 0

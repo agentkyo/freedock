@@ -86,9 +86,9 @@ def current_build_info() -> dict[str, str]:
 
 def detect_install_kind() -> InstallKind:
     """Identify how FreeDock was launched so self-update chooses the safe replacement path."""
-    if os.environ.get("APPIMAGE"):
-        return InstallKind.APPIMAGE
     if getattr(sys, "frozen", False):
+        if os.environ.get("APPIMAGE"):
+            return InstallKind.APPIMAGE
         return InstallKind.WINDOWS_FROZEN if sys.platform == "win32" else InstallKind.APPIMAGE
     here = Path(__file__).resolve()
     for parent in here.parents:
@@ -117,7 +117,7 @@ def _extract_commit(release_obj: dict) -> str:
 
 def is_newer(current_version: str, release: ReleaseInfo, current_commit: str = "") -> bool:
     """Return True if ``release`` is newer than the currently installed build."""
-    if release.tag.lower() == "nightly" or release.prerelease and release.version.lower() == "nightly":
+    if release.tag.lower() == "nightly" or (release.prerelease and release.version.lower() == "nightly"):
         if not release.commit:
             return True
         if not current_commit:
@@ -126,20 +126,30 @@ def is_newer(current_version: str, release: ReleaseInfo, current_commit: str = "
     return parse_version(release.version) > parse_version(current_version)
 
 
-def _select_platform_asset(assets: list[dict], platform: str | None = None) -> tuple[str | None, str | None, int, str | None]:
+def _select_platform_asset(assets: list, platform: str | None = None) -> tuple[str | None, str | None, int, str | None]:
+    if not isinstance(assets, list):
+        return None, None, 0, None
     plat = platform or sys.platform
     checksum_url = None
     for a in assets:
+        if not isinstance(a, dict):
+            continue
         name = str(a.get("name") or "")
         if name.lower() in ("sha256sums.txt", "checksums.txt"):
             checksum_url = a.get("browser_download_url")
     for a in assets:
+        if not isinstance(a, dict):
+            continue
         name = str(a.get("name") or "")
         low = name.lower()
+        try:
+            size = int(a.get("size") or 0)
+        except (TypeError, ValueError):
+            size = 0
         if plat == "win32" and low.endswith(".zip") and "win" in low:
-            return name, a.get("browser_download_url"), int(a.get("size") or 0), checksum_url
+            return name, a.get("browser_download_url"), size, checksum_url
         if plat.startswith("linux") and low.endswith(".appimage"):
-            return name, a.get("browser_download_url"), int(a.get("size") or 0), checksum_url
+            return name, a.get("browser_download_url"), size, checksum_url
     return None, None, 0, checksum_url
 
 
@@ -149,8 +159,8 @@ def _default_fetch(url: str) -> bytes:
         return resp.read()
 
 
-def _pick_release(releases: list[dict], channel: str) -> dict | None:
-    valid = [r for r in releases if not r.get("draft")]
+def _pick_release(releases: list, channel: str) -> dict | None:
+    valid = [r for r in releases if isinstance(r, dict) and not r.get("draft")]
     if channel == "nightly":
         for r in valid:
             if str(r.get("tag_name") or "").lower() == "nightly":
@@ -178,30 +188,30 @@ def check_for_update(
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, list):
             return UpdateResult("error", cur_ver, error="Unexpected GitHub API response")
-    except (OSError, urllib.error.URLError, ValueError, KeyError) as exc:
+        chosen = _pick_release(data, channel)
+        if chosen is None:
+            return UpdateResult("up_to_date", cur_ver)
+
+        tag = str(chosen.get("tag_name") or "")
+        version = tag.lstrip("vV") or tag
+        asset_name, asset_url, asset_size, checksum_url = _select_platform_asset(chosen.get("assets") or [])
+        rel = ReleaseInfo(
+            tag=tag,
+            version=version,
+            title=str(chosen.get("name") or tag),
+            notes=str(chosen.get("body") or ""),
+            published_at=str(chosen.get("published_at") or ""),
+            prerelease=bool(chosen.get("prerelease")),
+            commit=_extract_commit(chosen),
+            asset_name=asset_name,
+            asset_url=asset_url,
+            asset_size=asset_size,
+            checksum_url=checksum_url,
+            html_url=str(chosen.get("html_url") or RELEASES_URL),
+        )
+    except (OSError, urllib.error.URLError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return UpdateResult("error", cur_ver, error=str(exc))
 
-    chosen = _pick_release(data, channel)
-    if chosen is None:
-        return UpdateResult("up_to_date", cur_ver)
-
-    tag = str(chosen.get("tag_name") or "")
-    version = tag.lstrip("vV") or tag
-    asset_name, asset_url, asset_size, checksum_url = _select_platform_asset(chosen.get("assets") or [])
-    rel = ReleaseInfo(
-        tag=tag,
-        version=version,
-        title=str(chosen.get("name") or tag),
-        notes=str(chosen.get("body") or ""),
-        published_at=str(chosen.get("published_at") or ""),
-        prerelease=bool(chosen.get("prerelease")),
-        commit=_extract_commit(chosen),
-        asset_name=asset_name,
-        asset_url=asset_url,
-        asset_size=asset_size,
-        checksum_url=checksum_url,
-        html_url=str(chosen.get("html_url") or RELEASES_URL),
-    )
     if is_newer(cur_ver, rel, cur_commit):
         return UpdateResult("available", cur_ver, rel)
     return UpdateResult("up_to_date", cur_ver, rel)
@@ -239,6 +249,9 @@ def _default_download(url: str, dest: Path, progress_cb: Callable[[int, int], No
                 done += len(chunk)
                 if progress_cb:
                     progress_cb(done, total)
+        if total > 0 and done != total:
+            dest.unlink(missing_ok=True)
+            raise UpdateError(f"Download size mismatch ({done} of {total} bytes)")
 
 
 def download_and_verify(
@@ -247,7 +260,7 @@ def download_and_verify(
     progress_cb: Callable[[int, int], None] | None = None,
     downloader: Callable[[str, Path, Callable[[int, int], None] | None], None] | None = None,
 ) -> Path:
-    """Download the platform asset for ``release`` and verify its SHA-256 when checksums exist."""
+    """Download the platform asset for ``release`` and verify size + SHA-256."""
     if not release.asset_url or not release.asset_name:
         raise UpdateError(f"No downloadable package found for this OS in release {release.tag}")
     dl = downloader or _default_download
@@ -256,26 +269,35 @@ def download_and_verify(
     target = folder / release.asset_name
     dl(release.asset_url, target, progress_cb)
     if not target.is_file() or target.stat().st_size == 0:
+        target.unlink(missing_ok=True)
         raise UpdateError("Downloaded update file is empty")
+    if release.asset_size > 0 and target.stat().st_size != release.asset_size:
+        actual_sz = target.stat().st_size
+        target.unlink(missing_ok=True)
+        raise UpdateError(f"Downloaded size mismatch for {release.asset_name} ({actual_sz} != {release.asset_size})")
     if release.checksum_url:
         sums_path = folder / "SHA256SUMS.txt"
         try:
             dl(release.checksum_url, sums_path, None)
             sums = parse_sha256sums(sums_path.read_text(encoding="utf-8", errors="ignore"))
         except OSError as exc:
+            target.unlink(missing_ok=True)
             raise UpdateError(f"Failed to download SHA-256 checksums: {exc}") from exc
         expected = sums.get(release.asset_name)
-        if expected:
-            actual = _sha256_file(target)
-            if actual != expected:
-                target.unlink(missing_ok=True)
-                raise UpdateError(f"SHA-256 verification failed for {release.asset_name}")
+        if not expected:
+            target.unlink(missing_ok=True)
+            raise UpdateError(f"SHA-256 checksum entry missing for {release.asset_name}")
+        actual = _sha256_file(target)
+        if actual != expected:
+            target.unlink(missing_ok=True)
+            raise UpdateError(f"SHA-256 verification failed for {release.asset_name}")
     return target
 
 
 def _validate_elf(path: Path) -> bool:
     try:
-        return path.read_bytes()[:4] == b"\x7fELF"
+        with path.open("rb") as f:
+            return f.read(4) == b"\x7fELF"
     except OSError:
         return False
 
@@ -291,26 +313,79 @@ def _validate_windows_zip(path: Path) -> bool:
         return False
 
 
-def _spawn_windows_updater(staging_src: Path, install_dir: Path, relaunch: bool) -> None:
-    script = Path(tempfile.mkdtemp(prefix="freedock-swap-")) / "apply_update.ps1"
-    pid = os.getpid()
-    exe_path = install_dir / "FreeDock.exe"
-    relaunch_line = f'Start-Process -FilePath "{exe_path}"' if relaunch else ""
-    ps = (
-        f"$ErrorActionPreference = 'SilentlyContinue'\n"
+def _ps_quote(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _build_windows_swap_script(
+    staging_src: Path,
+    staging_root: Path,
+    install_dir: Path,
+    pid: int,
+    ppid: int | None = None,
+    relaunch: bool = True,
+) -> str:
+    pids = [p for p in (pid, ppid) if p]
+    wait_blocks = "\n".join(
         f"for ($i = 0; $i -lt 60; $i++) {{\n"
-        f"  if (-not (Get-Process -Id {pid})) {{ break }}\n"
+        f"  if (-not (Get-Process -Id {p} -ErrorAction SilentlyContinue)) {{ break }}\n"
         f"  Start-Sleep -Milliseconds 500\n"
-        f"}}\n"
-        f"Copy-Item -Path \"{staging_src}\\*\" -Destination \"{install_dir}\" -Recurse -Force\n"
-        f"{relaunch_line}\n"
-        f"Remove-Item -Path \"{staging_src.parent}\" -Recurse -Force\n"
+        f"}}"
+        for p in pids
     )
+    src_q = _ps_quote(str(staging_src))
+    dst_q = _ps_quote(str(install_dir))
+    root_q = _ps_quote(str(staging_root))
+    exe_q = _ps_quote(str(install_dir / "FreeDock.exe"))
+    relaunch_line = f"Start-Process -FilePath {exe_q}" if relaunch else ""
+    return (
+        "$ErrorActionPreference = 'SilentlyContinue'\n"
+        f"{wait_blocks}\n"
+        f"Copy-Item -Path (Join-Path {src_q} '*') -Destination {dst_q} -Recurse -Force\n"
+        f"{relaunch_line}\n"
+        f"Remove-Item -Path {root_q} -Recurse -Force\n"
+    )
+
+
+def _spawn_windows_updater(staging_src: Path, staging_root: Path, install_dir: Path, relaunch: bool) -> None:
+    script_dir = Path(tempfile.mkdtemp(prefix="freedock-swap-"))
+    script = script_dir / "apply_update.ps1"
+    ppid = os.getppid() if os.environ.get("FREEDOCK_CHILD") else None
+    ps = _build_windows_swap_script(staging_src, staging_root, install_dir, os.getpid(), ppid, relaunch)
+    ps += f"Remove-Item -Path {_ps_quote(str(script_dir))} -Recurse -Force\n"
     script.write_text(ps, encoding="utf-8")
     flags = 0x08000000 | 0x00000008  # CREATE_NO_WINDOW | DETACHED_PROCESS
     subprocess.Popen(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(script)],
         creationflags=flags, close_fds=True,
+    )
+
+
+def _clean_relaunch_env() -> dict[str, str]:
+    env = dict(os.environ)
+    appdir = env.get("APPDIR", "")
+    for key in ("FREEDOCK_CHILD", "APPIMAGE", "APPDIR", "ARGV0", "OWD", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH"):
+        env.pop(key, None)
+    if "LD_LIBRARY_PATH" in env:
+        if not appdir or appdir in env["LD_LIBRARY_PATH"] or "/tmp/.mount_" in env["LD_LIBRARY_PATH"]:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
+def _spawn_linux_relaunch(target: Path) -> None:
+    pid = str(os.getpid())
+    ppid = str(os.getppid()) if os.environ.get("FREEDOCK_CHILD") else ""
+    helper = (
+        'for p in "$1" "$2"; do '
+        '[ -n "$p" ] && while kill -0 "$p" 2>/dev/null; do sleep 0.2; done; '
+        'done; exec "$3"'
+    )
+    subprocess.Popen(
+        ["sh", "-c", helper, "_", pid, ppid, str(target)],
+        env=_clean_relaunch_env(),
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
 
 
@@ -340,7 +415,7 @@ def apply_update(
             tmp_dst.unlink(missing_ok=True)
             return False, f"Could not replace AppImage at {target}: {exc}"
         if relaunch:
-            subprocess.Popen([str(target)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _spawn_linux_relaunch(target)
         return True, f"Updated {target.name}"
 
     if kind == InstallKind.WINDOWS_FROZEN:
@@ -348,12 +423,17 @@ def apply_update(
             return False, "Downloaded Windows archive is invalid or missing FreeDock.exe."
         install_dir = (target_path or Path(sys.executable).resolve().parent).resolve()
         staging = Path(tempfile.mkdtemp(prefix="freedock-win-update-"))
-        with zipfile.ZipFile(downloaded) as zf:
-            zf.extractall(staging)
+        try:
+            with zipfile.ZipFile(downloaded) as zf:
+                zf.extractall(staging)
+        except (zipfile.BadZipFile, OSError) as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            return False, f"Could not extract Windows archive: {exc}"
         inner = staging / "FreeDock" if (staging / "FreeDock" / "FreeDock.exe").is_file() else staging
         if relaunch:
-            _spawn_windows_updater(inner, install_dir, relaunch=True)
+            _spawn_windows_updater(inner, staging, install_dir, relaunch=True)
+        else:
+            shutil.rmtree(staging, ignore_errors=True)
         return True, f"Update staged for {install_dir}"
 
-    # VENV install: open/download is done; upgrade via pip if possible or report location
     return False, f"Downloaded update to {downloaded}. Re-run installer or use the AppImage for 1-click self-updates."

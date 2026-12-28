@@ -635,7 +635,7 @@ class PagePanel(QWidget):
         d = IconPicker(self, self.win.page.icon, settings=self.win.settings, initial_color=self.win.page.accent)
         if d.exec():
             self.win.page.icon = d.choice
-            if d.chosen_color:
+            if d.choice and d.chosen_color:
                 self.win.page.accent = d.chosen_color
             self.win.changed()
             self.refresh(self.win.page.id)
@@ -735,6 +735,7 @@ class MainWindow(QMainWindow):
         self._pending_release: updater.ReleaseInfo | None = None
         self._bg_check_thread: UpdateCheckThread | None = None
         self._bg_install_thread: UpdateInstallThread | None = None
+        self._update_threads: list = []
         if not os.environ.get("FREEDOCK_NO_UPDATES") and (self.settings.updates or {}).get("enabled", True):
             QTimer.singleShot(4000, self._start_startup_update_check)
 
@@ -782,18 +783,19 @@ class MainWindow(QMainWindow):
             return
         self._pending_release = res.release
         self.update_banner_label.setText(tr("update.banner_available", ver=res.release.version))
+        can_self_update = updater.detect_install_kind() in (updater.InstallKind.APPIMAGE, updater.InstallKind.WINDOWS_FROZEN)
+        self.update_banner_btn.setText(tr("update.banner_install") if can_self_update else tr("update.open_releases"))
         self.update_banner.setVisible(True)
         auto = bool((self.settings.updates or {}).get("auto_download", True))
-        can_self_update = updater.detect_install_kind() in (updater.InstallKind.APPIMAGE, updater.InstallKind.WINDOWS_FROZEN)
         if auto and can_self_update and not os.environ.get("FREEDOCK_NO_UPDATES"):
             self._install_pending_update()
 
     def _install_pending_update(self) -> None:
         if self._pending_release is None:
             return
-        if updater.detect_install_kind() == updater.InstallKind.SOURCE:
+        if updater.detect_install_kind() in (updater.InstallKind.SOURCE, updater.InstallKind.VENV):
             import webbrowser
-            webbrowser.open(self._pending_release.html_url)
+            webbrowser.open(self._pending_release.html_url or updater.RELEASES_URL)
             return
         if self._bg_install_thread and self._bg_install_thread.isRunning():
             return
@@ -891,6 +893,10 @@ class MainWindow(QMainWindow):
     def quit(self) -> None:
         self._quitting = True
         self._save()
+        for th in list(self._update_threads) + [self._bg_check_thread, self._bg_install_thread]:
+            if th is not None and th.isRunning():
+                th.quit()
+                th.wait(1500)
         self.engine.stop()
         QApplication.quit()
 

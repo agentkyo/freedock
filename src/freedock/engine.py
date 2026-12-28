@@ -126,11 +126,15 @@ def running_process_names() -> set[str]:
         if name:
             names.add(name)
         cmdline = info.get("cmdline") or ()
-        for arg in cmdline[:4]:
+        for i, arg in enumerate(cmdline[:16]):
             if not arg or arg.startswith("-"):
                 continue
             low = arg.strip().lower()
-            if "/" in low or "\\" in low or low.endswith(".exe"):
+            if i == 0 and ("/" in low or "\\" in low):
+                base = low.replace("\\", "/").rsplit("/", 1)[-1]
+                if base:
+                    names.add(base)
+            elif low.endswith(".exe"):
                 base = low.replace("\\", "/").rsplit("/", 1)[-1]
                 if base:
                     names.add(base)

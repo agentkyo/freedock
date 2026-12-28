@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from functools import lru_cache
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, QSortFilterProxyModel, Qt
@@ -124,9 +125,14 @@ def categorize_icon(name: str, tags: str = "") -> set[str]:
     return cats
 
 
+def _strip_accents(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+
+
 @lru_cache(maxsize=2048)
 def search_blob(name: str, tags: str = "") -> str:
-    base = f"{name} {tags}".lower()
+    base = _strip_accents(f"{name} {tags}".lower())
     parts = re.split(r"[^a-z0-9]+", base)
     extras = [MULTILINGUAL_ALIASES[p] for p in parts if p in MULTILINGUAL_ALIASES]
     if extras:
@@ -324,7 +330,7 @@ class IconPicker(QDialog):
             self.set_tint(c.name())
 
     def _on_search(self, text: str) -> None:
-        self.proxy.query = text.strip().lower()
+        self.proxy.query = _strip_accents(text.strip().lower())
         self._refilter()
         self._update_count()
 
@@ -382,4 +388,5 @@ class IconPicker(QDialog):
 
     def _clear(self) -> None:
         self.choice = None
+        self.chosen_color = None
         self.accept()

@@ -97,7 +97,7 @@ class Inspector(QScrollArea):
             d = IconPicker(self, slot.icon, settings=settings, initial_color=tint)
             if d.exec():
                 self._edit(slot, "icon", d.choice)
-                if d.chosen_color:
+                if d.choice and d.chosen_color:
                     slot.style["icon_color"] = d.chosen_color
                     self.changed.emit()
                 self.show_target(self.page, self.target)

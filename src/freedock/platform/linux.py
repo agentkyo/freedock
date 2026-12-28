@@ -154,34 +154,48 @@ def _sway_focused_pid(node: dict) -> int | None:
 def foreground_process() -> str | None:
     """Best effort across Wayland (Hyprland, Sway, Niri, KDE, GNOME) and X11 (xdotool, xprop)."""
     import json
-    try:
-        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
-            out = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, timeout=1).stdout
-            if out.strip():
-                return _pid_name(json.loads(out).get("pid"))
-        if os.environ.get("SWAYSOCK") and shutil.which("swaymsg"):
-            out = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True, timeout=1).stdout
-            if out.strip():
-                return _pid_name(_sway_focused_pid(json.loads(out)))
-        if os.environ.get("NIRI_SOCKET") and shutil.which("niri"):
-            out = subprocess.run(["niri", "msg", "-j", "focused-window"], capture_output=True, text=True, timeout=1).stdout
-            if out.strip():
-                data = json.loads(out)
-                return _pid_name(data.get("pid")) or data.get("app_id")
-        for cmd in (["kdotool", "getactivewindow", "getwindowpid"], ["xdotool", "getactivewindow", "getwindowpid"]):
-            if shutil.which(cmd[0]):
+
+    def _run_json(cmd: list[str]) -> dict | None:
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=1).stdout
+            data = json.loads(out) if out.strip() else None
+            return data if isinstance(data, dict) else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
+        data = _run_json(["hyprctl", "activewindow", "-j"])
+        if data and (name := _pid_name(data.get("pid"))):
+            return name
+    if os.environ.get("SWAYSOCK") and shutil.which("swaymsg"):
+        data = _run_json(["swaymsg", "-t", "get_tree"])
+        if data and (name := _pid_name(_sway_focused_pid(data))):
+            return name
+    if os.environ.get("NIRI_SOCKET") and shutil.which("niri"):
+        data = _run_json(["niri", "msg", "-j", "focused-window"])
+        if data:
+            return _pid_name(data.get("pid")) or (str(data["app_id"]) if data.get("app_id") else None)
+    for cmd in (["kdotool", "getactivewindow", "getwindowpid"], ["xdotool", "getactivewindow", "getwindowpid"]):
+        if shutil.which(cmd[0]):
+            try:
                 out = subprocess.run(cmd, capture_output=True, text=True, timeout=1).stdout.strip()
-                if out.isdigit():
-                    return _pid_name(int(out))
-        if os.environ.get("DISPLAY") and shutil.which("xprop"):
+                if out.isdigit() and (name := _pid_name(int(out))):
+                    return name
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if os.environ.get("DISPLAY") and shutil.which("xprop"):
+        try:
             root = subprocess.run(["xprop", "-root", "_NET_ACTIVE_WINDOW"], capture_output=True, text=True, timeout=1).stdout
             m = re.search(r"0x[0-9a-fA-F]+", root)
             if m and m.group(0) != "0x0":
                 win = subprocess.run(["xprop", "-id", m.group(0), "_NET_WM_PID"], capture_output=True, text=True, timeout=1).stdout
                 pm = re.search(r"=\s*(\d+)", win)
-                if pm:
-                    return _pid_name(int(pm.group(1)))
-        if "gnome" in (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower() and shutil.which("gdbus"):
+                if pm and (name := _pid_name(int(pm.group(1)))):
+                    return name
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if "gnome" in (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower() and shutil.which("gdbus"):
+        try:
             out = subprocess.run(
                 ["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
                  "--method", "org.gnome.Shell.Eval", "global.display.focus_window?.get_pid()"],
@@ -189,8 +203,8 @@ def foreground_process() -> str | None:
             m = re.search(r"'(\d+)'", out)
             if m:
                 return _pid_name(int(m.group(1)))
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        return None
+        except (OSError, subprocess.SubprocessError):
+            pass
     return None
 
 

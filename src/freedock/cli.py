@@ -406,7 +406,8 @@ def cmd_setup_linux(args) -> int:
     if img is not None:
         img.save(str(icon_path), "PNG")
 
-    exec_cmd = os.environ.get("APPIMAGE") or "freedock"
+    exec_raw = os.environ.get("APPIMAGE") or "freedock"
+    exec_cmd = f'"{exec_raw.replace(chr(34), chr(92) + chr(34))}"' if any(c in exec_raw for c in " \t\"'\\") else exec_raw
     apps_dir = home / ".local" / "share" / "applications"
     apps_dir.mkdir(parents=True, exist_ok=True)
     desktop_path = apps_dir / "freedock.desktop"
@@ -430,15 +431,20 @@ def cmd_setup_linux(args) -> int:
 
     if getattr(args, "no_udev", False):
         return 0
-    tmp = Path(tempfile.mkstemp(prefix="70-freedock-", suffix=".rules")[1])
+    with tempfile.NamedTemporaryFile("w", prefix="70-freedock-", suffix=".rules", delete=False, encoding="utf-8") as tf:
+        tf.write(_UDEV_RULES)
+        tmp = Path(tf.name)
     try:
-        tmp.write_text(_UDEV_RULES, encoding="utf-8")
         cmd = (
-            f"install -m 644 '{tmp}' /etc/udev/rules.d/70-freedock.rules && "
+            'install -m 644 "$1" /etc/udev/rules.d/70-freedock.rules && '
             "echo uinput > /etc/modules-load.d/freedock-uinput.conf && "
             "(modprobe uinput || true) && udevadm control --reload-rules && udevadm trigger"
         )
-        elev = ["pkexec", "sh", "-c", cmd] if not sys.stdin.isatty() and os.path.exists("/usr/bin/pkexec") else ["sudo", "sh", "-c", cmd]
+        elev = (
+            ["pkexec", "sh", "-c", cmd, "_", str(tmp)]
+            if not sys.stdin.isatty() and os.path.exists("/usr/bin/pkexec")
+            else ["sudo", "sh", "-c", cmd, "_", str(tmp)]
+        )
         res = subprocess.run(elev, check=False)
         if res.returncode != 0:
             print("Could not install udev rules automatically; copy packaging/linux/70-freedock.rules to /etc/udev/rules.d/.")
@@ -463,13 +469,14 @@ def cmd_reset(args) -> int:
 
 
 def launch_command(gui: bool = True) -> list[str]:
-    """How to start FreeDock again: the frozen FreeDock.exe, or the interpreter running the package.
+    """How to start FreeDock again: the AppImage, frozen FreeDock.exe, or the interpreter running the package.
 
     ``gui`` picks pythonw.exe on Windows so no console window appears.
     """
     exe = Path(sys.executable)
     if getattr(sys, "frozen", False):
-        return [str(exe)]
+        appimage = os.environ.get("APPIMAGE")
+        return [appimage] if appimage else [str(exe)]
     if gui and sys.platform == "win32" and exe.with_name("pythonw.exe").exists():
         exe = exe.with_name("pythonw.exe")
     return [str(exe), "-m", "freedock"]

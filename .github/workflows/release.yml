@@ -79,6 +79,8 @@ jobs:
         run: |
           chmod +x dist/FreeDock-linux-x86_64.AppImage
           ./dist/FreeDock-linux-x86_64.AppImage --appimage-extract-and-run --version
+          QT_QPA_PLATFORM=offscreen ./dist/FreeDock-linux-x86_64.AppImage --appimage-extract-and-run preview --demo --out /tmp/appimage-preview --lang en
+          test -f /tmp/appimage-preview/linux.png
       - uses: actions/upload-artifact@v4
         with:
           name: FreeDock-linux-x86_64

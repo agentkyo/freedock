@@ -41,7 +41,7 @@ LINUX_VIRTUAL_DESC = "FreeDock Virtual Mic"
 
 # render (output) side of known virtual cables, best first
 CABLES = ("CABLE Input", "CABLE In 16ch", "Voicemeeter Input", "VoiceMeeter Input", "VB-Audio Virtual Cable",
-          "Steam Streaming Microphone", LINUX_VIRTUAL_DESC, LINUX_VIRTUAL_SINK)
+          "Steam Streaming Microphone", LINUX_VIRTUAL_DESC, LINUX_VIRTUAL_DESC.replace(" ", "_"), LINUX_VIRTUAL_SINK)
 
 
 def ensure_linux_virtual_cable() -> int | None:
@@ -54,7 +54,7 @@ def ensure_linux_virtual_cable() -> int | None:
             return None
         res = subprocess.run(
             ["pactl", "load-module", "module-null-sink", f"sink_name={LINUX_VIRTUAL_SINK}",
-             f"sink_properties=device.description={LINUX_VIRTUAL_DESC.replace(' ', '_')}"],
+             f'sink_properties=device.description="{LINUX_VIRTUAL_DESC}"'],
             capture_output=True, text=True, timeout=3, check=False,
         )
         if res.returncode == 0 and res.stdout.strip().isdigit():
@@ -184,8 +184,8 @@ class Mixer:
     @staticmethod
     def cable_capture_name(render_name: str) -> str:
         """What the chat app should pick as its microphone for a given cable render device."""
-        low = render_name.lower()
-        if LINUX_VIRTUAL_SINK in low or LINUX_VIRTUAL_DESC.lower() in low:
+        low = render_name.lower().replace("_", " ")
+        if LINUX_VIRTUAL_SINK.replace("_", " ") in low or LINUX_VIRTUAL_DESC.lower() in low:
             return f"Monitor of {LINUX_VIRTUAL_DESC}"
         if "steam streaming microphone" in low:
             return "Microphone (Steam Streaming Microphone)"
@@ -480,8 +480,9 @@ class Mixer:
 
 
 def _same_cable(input_name: str, cable_render_name: str) -> bool:
-    a, b = input_name.lower(), cable_render_name.lower()
-    for key in ("steam streaming microphone", "cable", "voicemeeter"):
+    a = input_name.lower().replace("_", " ")
+    b = cable_render_name.lower().replace("_", " ")
+    for key in ("steam streaming microphone", "cable", "voicemeeter", "freedock virtual mic"):
         if key in a and key in b:
             return True
     return False
