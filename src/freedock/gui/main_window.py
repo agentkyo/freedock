@@ -17,10 +17,11 @@ from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QIcon, QImage, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox, QSplitter,
-                               QSystemTrayIcon, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSlider,
+                               QSpinBox, QSplitter, QStackedWidget, QSystemTrayIcon, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
 
-from .. import APP_NAME, __version__
+from .. import APP_NAME, __version__, updater
 from ..engine import Engine
 from ..i18n import LANGUAGES, set_language, tr
 from ..profile import Page, Profile, Slot
@@ -29,7 +30,9 @@ from ..settings import Settings
 from .device_view import DeviceView
 from .editors import ColorButton, IconPicker, StyleDialog, StyleEditor, section
 from .inspector import Inspector
+from .style_widgets import ThemePresetBar
 from .theme import STYLE
+from .updates_panel import UpdateCheckThread, UpdateInstallThread, UpdatesPanel
 
 log = logging.getLogger(__name__)
 
@@ -83,13 +86,49 @@ class SettingsDialog(QDialog):
         self.win = win
         s, prof = win.settings, win.profile
         self.setWindowTitle(tr("ui.settings"))
-        self.resize(520, 520)
-        lay = QVBoxLayout(self)
-        tabs = QTabWidget()
-        lay.addWidget(tabs)
+        self.resize(780, 600)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 12)
+        outer.setSpacing(0)
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self.nav = QListWidget()
+        self.nav.setObjectName("sidebar")
+        self.nav.setFixedWidth(200)
+        self.nav.setIconSize(QSize(18, 18))
+        self.stack = QStackedWidget()
+        body.addWidget(self.nav)
+        body.addWidget(self.stack, 1)
+        outer.addLayout(body, 1)
+
+        def add_page(icon_name: str, label: str, widget: QWidget, scroll: bool = True) -> None:
+            item = QListWidgetItem(label)
+            img = icon_image(icon_name, "#9ba5bc", 18)
+            if img:
+                item.setIcon(QIcon(QPixmap.fromImage(img)))
+            self.nav.addItem(item)
+            if scroll:
+                wrap = QWidget()
+                wl = QVBoxLayout(wrap)
+                wl.setContentsMargins(20, 16, 20, 16)
+                wl.addWidget(widget)
+                wl.addStretch()
+                sc = QScrollArea()
+                sc.setWidgetResizable(True)
+                sc.setWidget(wrap)
+                self.stack.addWidget(sc)
+            else:
+                wrap = QWidget()
+                wl = QVBoxLayout(wrap)
+                wl.setContentsMargins(20, 16, 20, 16)
+                wl.addWidget(widget)
+                self.stack.addWidget(wrap)
 
         general = QWidget()
         f = QFormLayout(general)
+        f.setSpacing(10)
         self.lang = QComboBox()
         for code, name in LANGUAGES.items():
             self.lang.addItem(name, code)
@@ -114,25 +153,54 @@ class SettingsDialog(QDialog):
             self.idle_mode.addItem(tr(f"idle.{v}"), v)
         self.idle_mode.setCurrentIndex(max(0, self.idle_mode.findData(prof.idle_mode)))
         f.addRow(tr("ui.idle_mode"), self.idle_mode)
-        tabs.addTab(general, tr("ui.general"))
+        if sys.platform.startswith("linux"):
+            lh = QLabel(tr("ui.linux_setup_hint"))
+            lh.setWordWrap(True)
+            lh.setObjectName("muted")
+            f.addRow(tr("ui.linux_setup"), lh)
+        add_page("sliders-horizontal", tr("ui.general"), general)
 
-        weather = QWidget()
-        f2 = QFormLayout(weather)
-        self.city = QLineEdit(s.weather.get("city") or "")
-        find = QPushButton(tr("ui.find_city"))
-        row = QHBoxLayout()
-        row.addWidget(self.city, 1)
-        row.addWidget(find)
-        f2.addRow(tr("ui.city"), row)
-        self.coords = QLabel(self._coords_text(s.weather.get("lat"), s.weather.get("lon")))
-        self.coords.setObjectName("muted")
-        f2.addRow("", self.coords)
-        self._lat, self._lon = s.weather.get("lat"), s.weather.get("lon")
-        find.clicked.connect(self._geocode)
-        tabs.addTab(weather, tr("widget.weather"))
+        # Theme: 1-click presets + StyleEditor live preview; Cancel restores backup
+        self._theme_backup = copy.deepcopy(prof.theme)
+        theme_box = QWidget()
+        tl = QVBoxLayout(theme_box)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(10)
+        hint = QLabel(tr("ui.theme_hint"))
+        hint.setWordWrap(True)
+        hint.setObjectName("muted")
+        tl.addWidget(hint)
+        tl.addWidget(section(tr("ui.theme_presets")))
+        self._theme_ed_holder = QVBoxLayout()
 
+        def rebuild_theme_editor() -> None:
+            while self._theme_ed_holder.count():
+                w_item = self._theme_ed_holder.takeAt(0).widget()
+                if w_item:
+                    w_item.deleteLater()
+            ed = StyleEditor(prof.theme, inherit_label=tr("style.default"))
+            ed.changed.connect(lambda: win.engine._visuals.clear())
+            self._theme_ed_holder.addWidget(ed)
+
+        def apply_preset(preset_style: dict) -> None:
+            prof.theme.clear()
+            prof.theme.update(preset_style)
+            win.engine._visuals.clear()
+            rebuild_theme_editor()
+
+        tl.addWidget(ThemePresetBar(apply_preset))
+        tl.addLayout(self._theme_ed_holder)
+        rebuild_theme_editor()
+        add_page("palette", tr("ui.theme"), theme_box)
+
+        # Updates
+        self.updates_panel = UpdatesPanel(win)
+        add_page("download", tr("ui.updates"), self.updates_panel, scroll=False)
+
+        # Integrations
         integ = QWidget()
         f3 = QFormLayout(integ)
+        f3.setSpacing(8)
         f3.addRow(section("OBS Studio"))
         self.obs_host = QLineEdit(str(s.obs.get("host", "localhost")))
         self.obs_port = QSpinBox()
@@ -151,28 +219,12 @@ class SettingsDialog(QDialog):
         self.sc_path = QLineEdit(s.simconnect_dll)
         self.sc_path.setPlaceholderText(tr("ui.auto_detect"))
         f3.addRow("SimConnect.dll", self.sc_path)
-        tabs.addTab(integ, tr("ui.integrations"))
+        add_page("plug", tr("ui.integrations"), integ)
 
-        # Theme: edits profile.theme live so the deck previews it; Cancel restores the old one
-        from PySide6.QtWidgets import QScrollArea
-        self._theme_backup = copy.deepcopy(prof.theme)
-        theme_box = QWidget()
-        tl = QVBoxLayout(theme_box)
-        hint = QLabel(tr("ui.theme_hint"))
-        hint.setWordWrap(True)
-        hint.setObjectName("muted")
-        tl.addWidget(hint)
-        theme_ed = StyleEditor(prof.theme, inherit_label=tr("style.default"))
-        theme_ed.changed.connect(lambda: win.engine._visuals.clear())
-        tl.addWidget(theme_ed)
-        tl.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(theme_box)
-        tabs.addTab(scroll, tr("ui.theme"))
-
+        # Notifications & Lights
         notif = QWidget()
         f4 = QFormLayout(notif)
+        f4.setSpacing(8)
         n = s.notify or {}
         self.n_banner = QCheckBox(tr("ui.notify_banner"))
         self.n_banner.setChecked(bool(n.get("banner", True)))
@@ -233,19 +285,40 @@ class SettingsDialog(QDialog):
         self.g_idle.setChecked(gc.get("idle", "screen") == "screen")
         f4.addRow("", self.g_idle)
         self.notify_form = f4
-        tabs.addTab(notif, tr("ui.notifications"))
+        add_page("bell", tr("ui.notifications"), notif)
 
+        # Soundboard
         from .sounds import SoundboardTab
         self.sound_tab = SoundboardTab(win)
-        sscroll = QScrollArea()
-        sscroll.setWidgetResizable(True)
-        sscroll.setWidget(self.sound_tab)
-        tabs.addTab(sscroll, tr("ui.sounds"))
+        add_page("volume-2", tr("ui.sounds"), self.sound_tab)
 
+        # Weather
+        weather = QWidget()
+        f2 = QFormLayout(weather)
+        f2.setSpacing(10)
+        self.city = QLineEdit(s.weather.get("city") or "")
+        find = QPushButton(tr("ui.find_city"))
+        wrow = QHBoxLayout()
+        wrow.addWidget(self.city, 1)
+        wrow.addWidget(find)
+        f2.addRow(tr("ui.city"), wrow)
+        self.coords = QLabel(self._coords_text(s.weather.get("lat"), s.weather.get("lon")))
+        self.coords.setObjectName("muted")
+        f2.addRow("", self.coords)
+        self._lat, self._lon = s.weather.get("lat"), s.weather.get("lon")
+        find.clicked.connect(self._geocode)
+        add_page("cloud-sun", tr("widget.weather"), weather)
+
+        self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
+        self.nav.setCurrentRow(0)
+
+        bb_wrap = QHBoxLayout()
+        bb_wrap.setContentsMargins(16, 10, 16, 0)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
+        bb_wrap.addWidget(bb)
+        outer.addLayout(bb_wrap)
 
     @staticmethod
     def _coords_text(lat, lon) -> str:
@@ -343,6 +416,7 @@ class SettingsDialog(QDialog):
                          "idle": "screen" if self.g_idle.isChecked() else "off",
                          "native_chroma": native + (["*"] if self.g_native.isChecked() else [])}
         self.sound_tab.apply()
+        self.updates_panel.apply()
         s.save()
         prof.animations = self.anim.isChecked()
         prof.idle_minutes = self.idle.value()
@@ -556,9 +630,11 @@ class PagePanel(QWidget):
             self.refresh(self.win.page.id)
 
     def _pick_icon(self):
-        d = IconPicker(self, self.win.page.icon)
+        d = IconPicker(self, self.win.page.icon, settings=self.win.settings, initial_color=self.win.page.accent)
         if d.exec():
             self.win.page.icon = d.choice
+            if d.chosen_color:
+                self.win.page.accent = d.chosen_color
             self.win.changed()
             self.refresh(self.win.page.id)
 
@@ -607,6 +683,7 @@ class MainWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self._topbar())
+        outer.addWidget(self._update_banner())
 
         split = QSplitter()
         split.setHandleWidth(1)
@@ -653,6 +730,88 @@ class MainWindow(QMainWindow):
         self.select("key0")
         self._device("")
         self._save_state(dirty=False)
+        self._pending_release: updater.ReleaseInfo | None = None
+        self._bg_check_thread: UpdateCheckThread | None = None
+        self._bg_install_thread: UpdateInstallThread | None = None
+        if not os.environ.get("FREEDOCK_NO_UPDATES") and (self.settings.updates or {}).get("enabled", True):
+            QTimer.singleShot(4000, self._start_startup_update_check)
+
+    # ----------------------------------------------------------------- updates
+    def _update_banner(self) -> QWidget:
+        bar = QWidget()
+        bar.setObjectName("banner")
+        bar.setVisible(False)
+        h = QHBoxLayout(bar)
+        h.setContentsMargins(16, 6, 16, 6)
+        h.setSpacing(10)
+        ic = QLabel()
+        img = icon_image("download", "#5b8cff", 18)
+        if img:
+            ic.setPixmap(QPixmap.fromImage(img))
+        h.addWidget(ic)
+        self.update_banner_label = QLabel("")
+        h.addWidget(self.update_banner_label, 1)
+        self.update_banner_progress = QProgressBar()
+        self.update_banner_progress.setFixedWidth(160)
+        self.update_banner_progress.setVisible(False)
+        h.addWidget(self.update_banner_progress)
+        self.update_banner_btn = QPushButton(tr("update.banner_install"))
+        self.update_banner_btn.setObjectName("primary")
+        self.update_banner_btn.clicked.connect(self._install_pending_update)
+        h.addWidget(self.update_banner_btn)
+        dismiss = QPushButton("×")
+        dismiss.setFixedWidth(28)
+        dismiss.clicked.connect(lambda: self.update_banner.setVisible(False))
+        h.addWidget(dismiss)
+        self.update_banner = bar
+        return bar
+
+    def _start_startup_update_check(self) -> None:
+        if self._bg_check_thread and self._bg_check_thread.isRunning():
+            return
+        ch = (self.settings.updates or {}).get("channel", "stable")
+        self._bg_check_thread = UpdateCheckThread(ch, self)
+        self._bg_check_thread.finished_check.connect(self._on_update_checked)
+        self._bg_check_thread.start()
+
+    def _on_update_checked(self, res: updater.UpdateResult) -> None:
+        if res.status != "available" or res.release is None:
+            return
+        self._pending_release = res.release
+        self.update_banner_label.setText(tr("update.banner_available", ver=res.release.version))
+        self.update_banner.setVisible(True)
+        auto = bool((self.settings.updates or {}).get("auto_download", True))
+        can_self_update = updater.detect_install_kind() in (updater.InstallKind.APPIMAGE, updater.InstallKind.WINDOWS_FROZEN)
+        if auto and can_self_update and not os.environ.get("FREEDOCK_NO_UPDATES"):
+            self._install_pending_update()
+
+    def _install_pending_update(self) -> None:
+        if self._pending_release is None:
+            return
+        if updater.detect_install_kind() == updater.InstallKind.SOURCE:
+            import webbrowser
+            webbrowser.open(self._pending_release.html_url)
+            return
+        if self._bg_install_thread and self._bg_install_thread.isRunning():
+            return
+        self.update_banner_btn.setEnabled(False)
+        self.update_banner_progress.setVisible(True)
+        self.update_banner_progress.setValue(0)
+        self._bg_install_thread = UpdateInstallThread(self._pending_release, relaunch=True, parent=self)
+        self._bg_install_thread.progress.connect(
+            lambda d, t: self.update_banner_progress.setValue(int(d * 100 / t) if t > 0 else 0)
+        )
+        self._bg_install_thread.finished_install.connect(self._on_bg_installed)
+        self._bg_install_thread.start()
+
+    def _on_bg_installed(self, ok: bool, msg: str) -> None:
+        self.update_banner_btn.setEnabled(True)
+        if ok:
+            self.update_banner_label.setText(tr("update.ready_restart"))
+            self.quit()
+        else:
+            self.update_banner_progress.setVisible(False)
+            self.update_banner_label.setText(tr("update.failed", err=msg))
 
     # ----------------------------------------------------------------- chrome
     def _topbar(self) -> QWidget:
