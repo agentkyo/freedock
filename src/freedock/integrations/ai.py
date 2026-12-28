@@ -1012,9 +1012,26 @@ def _in_terminal_win(title: str, cmd: list[str]) -> list[str]:
 
 
 def _in_terminal_linux(title: str, cmd: list[str]) -> list[str]:
-    for term, pre in (("x-terminal-emulator", ["-T", title, "-e"]), ("gnome-terminal", ["--title", title, "--"]),
-                      ("konsole", ["-p", f"tabtitle={title}", "-e"]), ("kitty", ["--title", title]),
-                      ("alacritty", ["--title", title, "-e"]), ("xterm", ["-T", title, "-e"])):
+    env_term = (os.environ.get("TERMINAL") or "").strip()
+    candidates: list[tuple[str, list[str]]] = [
+        ("ghostty", [f"--title={title}", "-e"]),
+        ("foot", ["--title", title, "-e"]),
+        ("wezterm", ["start", "--"]),
+        ("kitty", ["--title", title]),
+        ("alacritty", ["--title", title, "-e"]),
+        ("konsole", ["-p", f"tabtitle={title}", "-e"]),
+        ("gnome-terminal", ["--title", title, "--"]),
+        ("xfce4-terminal", ["--title", title, "-e"]),
+        ("x-terminal-emulator", ["-T", title, "-e"]),
+        ("xterm", ["-T", title, "-e"]),
+    ]
+    if env_term and shutil.which(env_term):
+        base = Path(env_term).name
+        for term, pre in candidates:
+            if base == term:
+                return [env_term, *pre, *cmd]
+        return [env_term, "-e", *cmd]
+    for term, pre in candidates:
         if shutil.which(term):
             return [term, *pre, *cmd]
     return ["xterm", "-T", title, "-e", *cmd]

@@ -130,24 +130,67 @@ def run_command(cmd: str) -> None:
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def foreground_process() -> str | None:
-    """Best effort: works on X11 (xdotool), KDE Wayland (kdotool) and Hyprland."""
+def _pid_name(pid: int | str | None) -> str | None:
     import psutil
-    for cmd in (["kdotool", "getactivewindow", "getwindowpid"], ["xdotool", "getactivewindow", "getwindowpid"]):
-        if shutil.which(cmd[0]):
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=1).stdout.strip()
-            if out.isdigit():
-                try:
-                    return psutil.Process(int(out)).name()
-                except psutil.Error:
-                    return None
-    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
-        import json
-        out = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, timeout=1).stdout
-        try:
-            return psutil.Process(json.loads(out)["pid"]).name()
-        except (ValueError, KeyError, psutil.Error):
-            return None
+    if pid is None:
+        return None
+    try:
+        return psutil.Process(int(pid)).name()
+    except (ValueError, TypeError, psutil.Error):
+        return None
+
+
+def _sway_focused_pid(node: dict) -> int | None:
+    if node.get("focused") and node.get("pid"):
+        return int(node["pid"])
+    for key in ("nodes", "floating_nodes"):
+        for child in node.get(key) or ():
+            pid = _sway_focused_pid(child)
+            if pid:
+                return pid
+    return None
+
+
+def foreground_process() -> str | None:
+    """Best effort across Wayland (Hyprland, Sway, Niri, KDE, GNOME) and X11 (xdotool, xprop)."""
+    import json
+    try:
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
+            out = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True, timeout=1).stdout
+            if out.strip():
+                return _pid_name(json.loads(out).get("pid"))
+        if os.environ.get("SWAYSOCK") and shutil.which("swaymsg"):
+            out = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True, timeout=1).stdout
+            if out.strip():
+                return _pid_name(_sway_focused_pid(json.loads(out)))
+        if os.environ.get("NIRI_SOCKET") and shutil.which("niri"):
+            out = subprocess.run(["niri", "msg", "-j", "focused-window"], capture_output=True, text=True, timeout=1).stdout
+            if out.strip():
+                data = json.loads(out)
+                return _pid_name(data.get("pid")) or data.get("app_id")
+        for cmd in (["kdotool", "getactivewindow", "getwindowpid"], ["xdotool", "getactivewindow", "getwindowpid"]):
+            if shutil.which(cmd[0]):
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=1).stdout.strip()
+                if out.isdigit():
+                    return _pid_name(int(out))
+        if os.environ.get("DISPLAY") and shutil.which("xprop"):
+            root = subprocess.run(["xprop", "-root", "_NET_ACTIVE_WINDOW"], capture_output=True, text=True, timeout=1).stdout
+            m = re.search(r"0x[0-9a-fA-F]+", root)
+            if m and m.group(0) != "0x0":
+                win = subprocess.run(["xprop", "-id", m.group(0), "_NET_WM_PID"], capture_output=True, text=True, timeout=1).stdout
+                pm = re.search(r"=\s*(\d+)", win)
+                if pm:
+                    return _pid_name(int(pm.group(1)))
+        if "gnome" in (os.environ.get("XDG_CURRENT_DESKTOP") or "").lower() and shutil.which("gdbus"):
+            out = subprocess.run(
+                ["gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell",
+                 "--method", "org.gnome.Shell.Eval", "global.display.focus_window?.get_pid()"],
+                capture_output=True, text=True, timeout=1).stdout
+            m = re.search(r"'(\d+)'", out)
+            if m:
+                return _pid_name(int(m.group(1)))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return None
     return None
 
 
@@ -191,8 +234,11 @@ def change_volume(step: float) -> None:
 
 
 def set_volume(level: float) -> None:
+    clamped = max(0.0, min(1.0, level))
     if shutil.which("wpctl"):
-        _wpctl("set-volume", SINK, f"{max(0.0, min(1.0, level)):.2f}")
+        _wpctl("set-volume", SINK, f"{clamped:.2f}")
+    elif shutil.which("pactl"):
+        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{round(clamped * 100)}%"], check=False)
 
 
 def toggle_mute() -> None:
