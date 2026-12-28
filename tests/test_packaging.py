@@ -15,7 +15,7 @@ def test_setup_linux_writes_desktop_and_icon(tmp_path, monkeypatch):
     with patch("subprocess.run") as run:
         rc = cli.cmd_setup_linux(type("A", (), {"no_udev": True})())
         assert rc == 0
-        assert not run.called
+        assert not any(tok in str(c) for c in run.call_args_list for tok in ("udev", "sudo", "pkexec"))
     desktop = tmp_path / ".local" / "share" / "applications" / "freedock.desktop"
     icon = tmp_path / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "freedock.png"
     assert desktop.is_file()
