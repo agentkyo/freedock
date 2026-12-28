@@ -92,6 +92,18 @@ not code-signed, so Windows blocks it while Smart App Control is on.
 
 ### Linux (any distro)
 
+**Universal AppImage (recommended):** download [FreeDock-linux-x86_64.AppImage](https://github.com/agentkyo/freedock/releases/download/nightly/FreeDock-linux-x86_64.AppImage), mark it executable, and run one-time USB/launcher setup:
+
+```bash
+chmod +x FreeDock-linux-x86_64.AppImage
+./FreeDock-linux-x86_64.AppImage setup-linux
+./FreeDock-linux-x86_64.AppImage
+```
+
+`setup-linux` installs the udev rule, official icon, and app menu entry — and the AppImage self-updates automatically from GitHub Releases (with SHA-256 verification and manual/force update in *Settings → Updates*).
+
+**Or install from source:**
+
 ```bash
 git clone https://github.com/agentkyo/freedock && cd freedock
 ./packaging/linux/install.sh

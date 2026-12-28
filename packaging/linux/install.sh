@@ -22,7 +22,9 @@ if command -v pacman >/dev/null; then
 elif command -v apt-get >/dev/null; then
     sudo apt-get install -y libhidapi-hidraw0 libusb-1.0-0 libportaudio2 python3-venv >/dev/null || true
 elif command -v dnf >/dev/null; then
-    sudo dnf install -y hidapi libusb1 >/dev/null || true
+    sudo dnf install -y hidapi libusb1 portaudio >/dev/null || true
+elif command -v zypper >/dev/null; then
+    sudo zypper --non-interactive install libhidapi-hidraw0 libusb-1_0-0 libportaudio2 >/dev/null || true
 fi
 
 say "Creating virtualenv in $VENV"
@@ -44,9 +46,10 @@ sudo modprobe uinput || true
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 
-say "Adding the launcher"
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
+say "Adding the launcher and icon"
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/256x256/apps"
 ln -sf "$VENV/bin/freedock" "$HOME/.local/bin/freedock"
+QT_QPA_PLATFORM=offscreen "$VENV/bin/python" -m freedock setup-linux --no-udev || true
 DESKTOP="$HERE/freedock.desktop"
 if [ -f "$DESKTOP" ]; then
     sed "s|^Exec=freedock|Exec=$VENV/bin/freedock|" "$DESKTOP" > "$HOME/.local/share/applications/freedock.desktop"

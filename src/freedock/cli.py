@@ -380,6 +380,72 @@ def cmd_import(args) -> int:
     return 0
 
 
+_UDEV_RULES = """# FreeDock - let the logged-in user talk to the MiraBox N4 without root.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="6602", ATTRS{idProduct}=="1001", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="6603", ATTRS{idProduct}=="1007", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="6602", ATTRS{idProduct}=="1001", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="6603", ATTRS{idProduct}=="1007", MODE="0660", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+"""
+
+
+def cmd_setup_linux(args) -> int:
+    """Install Linux desktop entry, official PNG icon, and udev rules (handy for AppImage users)."""
+    import subprocess
+    import tempfile
+    _app(headless=True)
+    from .render.painter import icon_image
+    home = Path(os.environ.get("HOME") or Path.home())
+    icon_dir = home / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps"
+    icon_dir.mkdir(parents=True, exist_ok=True)
+    icon_path = icon_dir / "freedock.png"
+    img = icon_image("layout-grid", "#5b8cff", 256, 2.4)
+    if img is not None:
+        img.save(str(icon_path), "PNG")
+
+    exec_cmd = os.environ.get("APPIMAGE") or "freedock"
+    apps_dir = home / ".local" / "share" / "applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    desktop_path = apps_dir / "freedock.desktop"
+    desktop_path.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=FreeDock\n"
+        "GenericName=StreamDock editor\n"
+        "Comment=Configure your MiraBox N4 - open source\n"
+        "Comment[pt_BR]=Configure seu MiraBox N4 - código aberto\n"
+        "Comment[es]=Configura tu MiraBox N4 - código abierto\n"
+        f"Exec={exec_cmd}\n"
+        "Icon=freedock\n"
+        "Terminal=false\n"
+        "Categories=Utility;Settings;HardwareSettings;\n"
+        "Keywords=stream deck;streamdock;mirabox;n4;macro;\n",
+        encoding="utf-8",
+    )
+    print(f"Installed launcher: {desktop_path}")
+    print(f"Installed icon:     {icon_path}")
+
+    if getattr(args, "no_udev", False):
+        return 0
+    tmp = Path(tempfile.mkstemp(prefix="70-freedock-", suffix=".rules")[1])
+    try:
+        tmp.write_text(_UDEV_RULES, encoding="utf-8")
+        cmd = (
+            f"install -m 644 '{tmp}' /etc/udev/rules.d/70-freedock.rules && "
+            "echo uinput > /etc/modules-load.d/freedock-uinput.conf && "
+            "(modprobe uinput || true) && udevadm control --reload-rules && udevadm trigger"
+        )
+        elev = ["pkexec", "sh", "-c", cmd] if not sys.stdin.isatty() and os.path.exists("/usr/bin/pkexec") else ["sudo", "sh", "-c", cmd]
+        res = subprocess.run(elev, check=False)
+        if res.returncode != 0:
+            print("Could not install udev rules automatically; copy packaging/linux/70-freedock.rules to /etc/udev/rules.d/.")
+            return res.returncode
+        print("Installed udev rules (/etc/udev/rules.d/70-freedock.rules). Replug your N4 if needed.")
+    finally:
+        tmp.unlink(missing_ok=True)
+    return 0
+
+
 def cmd_reset(args) -> int:
     from .presets import build_default_profile
     from .profile import default_profile_path
@@ -501,10 +567,12 @@ def main(argv: list[str] | None = None) -> int:
     im.add_argument("path", nargs="?")
     rs = sub.add_parser("reset-profile", help="back up the current profile and restore the default pages")
     rs.add_argument("--lang")
+    sl = sub.add_parser("setup-linux", help="install udev rules, app icon and desktop launcher on Linux")
+    sl.add_argument("--no-udev", action="store_true", help="skip sudo udev rule installation")
     args = parser.parse_args(argv)
     _setup_logging(args.verbose)
     handlers = {"quit": cmd_quit, "notify": cmd_notify, "statusline": cmd_statusline, "ai": cmd_ai, "sound": cmd_sound, "run": cmd_run, "list": cmd_list, "events": cmd_events, "preview": cmd_preview,
-                "import-streamdock": cmd_import, "reset-profile": cmd_reset}
+                "import-streamdock": cmd_import, "reset-profile": cmd_reset, "setup-linux": cmd_setup_linux}
     if args.cmd in (None, "gui"):
         return gui_main([])
     return handlers[args.cmd](args)
