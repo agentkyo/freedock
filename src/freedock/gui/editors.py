@@ -24,16 +24,18 @@ class ColorButton(QPushButton):
     def __init__(self, color: str | None = None, allow_none: bool = False):
         super().__init__()
         self._allow_none = allow_none
-        self.setFixedSize(38, 28)
+        self.setFixedSize(42, 28)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.set_color(color)
         self.clicked.connect(self._pick)
 
     def set_color(self, color: str | None) -> None:
         self.color = color
         bg = color or "transparent"
-        border = "#3a4256" if color else "#5b6478"
-        self.setStyleSheet(f"background:{bg}; border:2px {'solid' if color else 'dashed'} {border}; border-radius:8px;")
-        self.setToolTip(color or tr("ui.none"))
+        border = "#3d4a66" if color else "#5b6478"
+        self.setStyleSheet(f"background:{bg}; border:2px {'solid' if color else 'dashed'} {border}; border-radius:8px; padding:0;")
+        tip = f"{color}  ({tr('ui.hex_color')})" if color else tr("ui.none")
+        self.setToolTip(tip)
 
     def _pick(self) -> None:
         c = QColorDialog.getColor(QColor(self.color or "#5b8cff"), self, tr("ui.pick_color"))
@@ -483,6 +485,17 @@ class StyleEditor(QWidget):
 
     def _control(self, opt, QSlider) -> QWidget:
         cur = self.style.get(opt.key)
+        if opt.key == "grad":
+            from .style_widgets import GradientPicker
+            gp = GradientPicker(cur, allow_inherit=True, inherit_label=self._inherit)
+            gp.changed.connect(lambda v, k=opt.key: self._set(k, v))
+            return gp
+        if opt.key == "anim":
+            from .style_widgets import AnimationGallery
+            gal = AnimationGallery(cur, accent=self.style.get("accent") or "#5b8cff",
+                                   allow_inherit=True, inherit_label=self._inherit)
+            gal.changed.connect(lambda v, k=opt.key: self._set(k, v))
+            return gal
         if opt.kind == "color":
             b = ColorButton(cur, allow_none=True)
             b.setToolTip(tr("ui.color_hint"))
