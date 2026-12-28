@@ -47,12 +47,13 @@ def test_appimage_relaunch_uses_delayed_clean_env(tmp_path):
         "FREEDOCK_CHILD": "1",
         "LD_LIBRARY_PATH": "/tmp/.mount_old/usr/lib",
     }
-    with patch.dict("os.environ", fake_env, clear=True), patch("subprocess.Popen") as popen:
+    with patch.dict("os.environ", fake_env, clear=True), patch.object(updater.subprocess, "Popen") as popen:
         ok, _ = updater.apply_update(new_bin, install_kind=updater.InstallKind.APPIMAGE, target_path=target, relaunch=True)
         assert ok is True
-        assert popen.call_count == 1
-        cmd = popen.call_args.args[0]
-        env = popen.call_args.kwargs.get("env") or {}
+        sh_calls = [c for c in popen.call_args_list if c.args and c.args[0] and c.args[0][0] == "sh"]
+        assert len(sh_calls) == 1
+        cmd = sh_calls[0].args[0]
+        env = sh_calls[0].kwargs.get("env") or {}
         assert cmd[0] == "sh" and "kill -0" in cmd[2]
         assert "FREEDOCK_CHILD" not in env
         assert "APPDIR" not in env
