@@ -382,9 +382,31 @@ def _spawn_linux_relaunch(target: Path) -> None:
         '[ -n "$p" ] && while kill -0 "$p" 2>/dev/null; do sleep 0.2; done; '
         'done; exec "$3"'
     )
+    env = _clean_relaunch_env()
+    sh_cmd = ["sh", "-c", helper, "_", pid, ppid, str(target)]
+    # Escape the dying app's systemd cgroup (UWSM/Hyprland/GNOME/KDE) so systemd does not
+    # SIGTERM the relaunch helper when the old FreeDock exits.
+    if shutil.which("systemd-run") and (env.get("DBUS_SESSION_BUS_ADDRESS") or env.get("XDG_RUNTIME_DIR")):
+        sd_cmd = ["systemd-run", "--user", "--collect", "--quiet"]
+        for key in ("WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "DISPLAY", "XDG_CURRENT_DESKTOP"):
+            if env.get(key):
+                sd_cmd.append(f"--setenv={key}={env[key]}")
+        sd_cmd.append("--")
+        sd_cmd.extend(sh_cmd)
+        try:
+            subprocess.Popen(
+                sd_cmd,
+                env=env,
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        except OSError:
+            pass
     subprocess.Popen(
-        ["sh", "-c", helper, "_", pid, ppid, str(target)],
-        env=_clean_relaunch_env(),
+        sh_cmd,
+        env=env,
         start_new_session=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

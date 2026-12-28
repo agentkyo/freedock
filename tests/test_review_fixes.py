@@ -47,7 +47,9 @@ def test_appimage_relaunch_uses_delayed_clean_env(tmp_path):
         "FREEDOCK_CHILD": "1",
         "LD_LIBRARY_PATH": "/tmp/.mount_old/usr/lib",
     }
-    with patch.dict("os.environ", fake_env, clear=True), patch.object(updater.subprocess, "Popen") as popen:
+    with patch.dict("os.environ", fake_env, clear=True), \
+         patch("shutil.which", return_value=None), \
+         patch.object(updater.subprocess, "Popen") as popen:
         ok, _ = updater.apply_update(new_bin, install_kind=updater.InstallKind.APPIMAGE, target_path=target, relaunch=True)
         assert ok is True
         sh_calls = [c for c in popen.call_args_list if c.args and c.args[0] and c.args[0][0] == "sh"]
@@ -59,6 +61,27 @@ def test_appimage_relaunch_uses_delayed_clean_env(tmp_path):
         assert "APPDIR" not in env
         assert "APPIMAGE" not in env
         assert "LD_LIBRARY_PATH" not in env
+
+
+def test_appimage_relaunch_escapes_systemd_cgroup(tmp_path):
+    target = tmp_path / "FreeDock.AppImage"
+    target.write_bytes(b"\x7fELFold")
+    new_bin = tmp_path / "new.AppImage"
+    new_bin.write_bytes(b"\x7fELFnew")
+    fake_env = {
+        "PATH": "/usr/bin",
+        "XDG_RUNTIME_DIR": "/run/user/1000",
+        "WAYLAND_DISPLAY": "wayland-1",
+    }
+    with patch.dict("os.environ", fake_env, clear=True), \
+         patch("shutil.which", side_effect=lambda x: "/usr/bin/systemd-run" if x == "systemd-run" else None), \
+         patch.object(updater.subprocess, "Popen") as popen:
+        ok, _ = updater.apply_update(new_bin, install_kind=updater.InstallKind.APPIMAGE, target_path=target, relaunch=True)
+        assert ok is True
+        sd_calls = [c for c in popen.call_args_list if c.args and c.args[0] and c.args[0][0] == "systemd-run"]
+        assert len(sd_calls) == 1
+        assert "--user" in sd_calls[0].args[0]
+        assert "--setenv=WAYLAND_DISPLAY=wayland-1" in sd_calls[0].args[0]
 
 
 # --- Critical 3: Missing asset entry in SHA256SUMS.txt must fail closed
