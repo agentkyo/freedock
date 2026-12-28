@@ -117,6 +117,30 @@ IDLE_DIM = 0.5          # idle screen brightness, relative to the user's setting
 IDLE_DIM_MIN = 15
 
 
+def running_process_names() -> set[str]:
+    """Lowercased names of running processes, including executable basenames from cmdline (Proton/Wine)."""
+    names: set[str] = set()
+    for p in psutil.process_iter(["name", "cmdline"]):
+        info = p.info or {}
+        name = (info.get("name") or "").strip().lower()
+        if name:
+            names.add(name)
+        cmdline = info.get("cmdline") or ()
+        for i, arg in enumerate(cmdline[:16]):
+            if not arg or arg.startswith("-"):
+                continue
+            low = arg.strip().lower()
+            if i == 0 and ("/" in low or "\\" in low):
+                base = low.replace("\\", "/").rsplit("/", 1)[-1]
+                if base:
+                    names.add(base)
+            elif low.endswith(".exe"):
+                base = low.replace("\\", "/").rsplit("/", 1)[-1]
+                if base:
+                    names.add(base)
+    return names
+
+
 class Engine(QObject):
     frame = Signal(str, QImage)              # slot key ("key0", "zone3"), picture (unrotated)
     page_changed = Signal(str)
@@ -848,7 +872,7 @@ class Engine(QObject):
     def _auto_switch(self) -> None:
         rules = [r for r in self.profile.auto_switch if r.get("process") and self.profile.page(r.get("page"))]
         try:
-            running = {(p.info.get("name") or "").lower() for p in psutil.process_iter(["name"])}
+            running = running_process_names()
         except psutil.Error:
             running = None
         known = {r.get("process", "").lower() for r in self.profile.auto_switch} | set(GAME_PROCESSES)

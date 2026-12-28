@@ -92,6 +92,18 @@ firmado, así que Windows lo bloquea mientras Smart App Control esté activado.
 
 ### Linux (cualquier distro)
 
+**AppImage universal (recomendado):** descarga [FreeDock-linux-x86_64.AppImage](https://github.com/agentkyo/freedock/releases/download/nightly/FreeDock-linux-x86_64.AppImage), dale permiso de ejecución y configura las reglas USB una sola vez:
+
+```bash
+chmod +x FreeDock-linux-x86_64.AppImage
+./FreeDock-linux-x86_64.AppImage setup-linux
+./FreeDock-linux-x86_64.AppImage
+```
+
+`setup-linux` instala la regla udev, el icono oficial y el lanzador — y el AppImage se actualiza automáticamente desde GitHub Releases (con validación SHA-256 y botón para forzar actualización en *Ajustes → Actualizaciones*).
+
+**O instala desde el código fuente:**
+
 ```bash
 git clone https://github.com/agentkyo/freedock && cd freedock
 ./packaging/linux/install.sh

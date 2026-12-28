@@ -12,6 +12,7 @@ import tempfile
 os.environ["FREEDOCK_NO_AUDIO"] = "1"
 os.environ["FREEDOCK_NO_GAMES"] = "1"
 os.environ["FREEDOCK_NO_SCREEN"] = "1"   # never sample the real screen or take the real keyboard
+os.environ["FREEDOCK_NO_UPDATES"] = "1"  # never hit GitHub API during tests
 _CONFIG = tempfile.mkdtemp(prefix="freedock-tests-")
 os.environ["APPDATA"] = _CONFIG
 os.environ["XDG_CONFIG_HOME"] = _CONFIG

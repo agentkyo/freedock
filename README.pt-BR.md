@@ -35,7 +35,8 @@ dá o mesmo controle no Linux e traz o que o app oficial nunca teve.
 | 📊 **Widgets ao vivo** | Relógio, data, clima, CPU/GPU/RAM, rede, volume, estado do microfone, Pomodoro, cronômetro, status do OBS. |
 | 🏎️ **Assetto Corsa** | Marcha, voltas (roxo = melhor volta), posição, combustível, balanço de freio e temperatura dos pneus, direto da memória compartilhada. **Shift lights** na fileira de cima. As teclas disparam os *seus* binds, lidos do `controls.ini`. |
 | ✈️ **Flight Simulator 2020/2024** | Página de piloto automático: os knobs ajustam HDG, ALT, VS e BARO, e a faixa mostra os valores ao vivo. Trem, flaps, luzes e freios acendem conforme o simulador. Usa o SimConnect direto, sem SDK nem add-on pago. |
-| 🎨 **Personalize tudo** | Cada tecla, widget e página: cores, degradês, qualquer fonte instalada, tamanho de texto e ícone, cantos, bordas, imagens e **GIFs animados**, e 14 animações (pulso, brilho, reflexo, arco-íris, flutuar, girar, batimento, onda, scanner...). Um **tema** global define os padrões, cada página pode ter seu visual e qualquer tecla ainda pode ser diferente. Valores que mudam esmaecem, deslizam ou dão zoom. Guia: [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md). |
+| 🎨 **Personalize tudo** | Cada tecla, widget e página: 16 paletas prontas, 6 temas globais de 1 clique, seletor gráfico de degradê, seletor de ícones com categorias/favoritos/busca em português, qualquer fonte instalada, imagens e **GIFs animados**, e **18 animações** com galeria ao vivo (pulso, brilho, neon, quicar, glitch, equalizador, reflexo, arco-íris...). Guia: [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md). |
+| 🔄 **Atualização automática** | Verifica novas versões no GitHub ao iniciar, baixa e instala automaticamente (AppImage no Linux e `.zip` no Windows) com validação SHA-256, seleção de canal (Estável ou Nightly) e botão para forçar atualização manual em *Configurações → Atualizações*. |
 | 🚚 **Euro Truck e American Truck Simulator** | Velocidade com o limite, marcha, combustível e autonomia, entrega, rota, tempo até o descanso, piloto automático e retarder nos knobs. Motor, faróis, giroflex e alerta acendem junto com o caminhão. As teclas disparam os *seus* binds do `controls.sii`. Telemetria pelo plugin comunitário [scs-sdk-plugin](https://github.com/RenCloud/scs-sdk-plugin). |
 | 🚗 **BeamNG.drive** | Velocidade, marcha com barra de giro, combustível, temperatura do motor, turbo, ESC e faróis pelo OutGauge que já vem no BeamNG. Ignição, freio de mão, recuperar, câmeras e câmera lenta usam os seus binds. |
 | 🛻 **Motor Town, AC EVO e outros** | Motor Town: velocidade com o limite da via, marcha, combustível, piloto automático e dinheiro pela telemetria UDP do próprio jogo, setas na fita de LED. Assetto Corsa EVO: marcha, velocidade, giro, combustível e luzes de troca pela memória compartilhada. Páginas que abrem sozinhas para Street Legal Racing Redline, New Star GP, Need for Speed Heat e City Car Driving 2.0, com as teclas de cada jogo. |
@@ -91,6 +92,18 @@ funciona até com o **Controle Inteligente de Aplicativos** (Smart App Control) 
 assinatura digital, então o Windows o bloqueia enquanto o Smart App Control estiver ligado.
 
 ### Linux (qualquer distro)
+
+**AppImage universal (recomendado):** baixe o [FreeDock-linux-x86_64.AppImage](https://github.com/agentkyo/freedock/releases/download/nightly/FreeDock-linux-x86_64.AppImage), marque como executável e configure as permissões USB uma única vez:
+
+```bash
+chmod +x FreeDock-linux-x86_64.AppImage
+./FreeDock-linux-x86_64.AppImage setup-linux
+./FreeDock-linux-x86_64.AppImage
+```
+
+O `setup-linux` instala a regra udev, o ícone e o atalho no menu de aplicativos — e o próprio AppImage se atualiza automaticamente pelo GitHub Releases.
+
+**Ou pelo instalador em código-fonte:**
 
 ```bash
 git clone https://github.com/agentkyo/freedock && cd freedock

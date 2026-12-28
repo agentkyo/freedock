@@ -9,6 +9,8 @@ on such machines.
 """
 from __future__ import annotations
 
+import datetime
+import json
 import os
 import shutil
 import subprocess
@@ -57,6 +59,16 @@ def main() -> int:
            str(entry)]
     shutil.rmtree(ROOT / "dist" / "FreeDock", ignore_errors=True)
     subprocess.check_call(cmd, cwd=ROOT)
+    from freedock import __version__
+    try:
+        sha = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, text=True).strip()
+    except (OSError, subprocess.SubprocessError):
+        sha = os.environ.get("GITHUB_SHA", "")[:7]
+    (ROOT / "dist" / "FreeDock" / "build_info.json").write_text(
+        json.dumps({"version": __version__, "commit": sha,
+                    "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}, indent=2) + "\n",
+        encoding="utf-8",
+    )
     print(f"built {ROOT / 'dist' / 'FreeDock' / 'FreeDock.exe'}")
     return 0
 

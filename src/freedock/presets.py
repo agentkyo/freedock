@@ -658,7 +658,52 @@ L.update({
     "ets2_bus": {"en": "Coach", "pt": "Ônibus", "es": "Autobús"},
     "doors": {"en": "Doors", "pt": "Portas", "es": "Puertas"},
     "rear_cam": {"en": "Rear camera", "pt": "Câmera de ré", "es": "Cámara trasera"},
+    "linux": {"en": "Linux", "pt": "Linux", "es": "Linux"},
+    "terminal": {"en": "Terminal", "pt": "Terminal", "es": "Terminal"},
+    "launcher": {"en": "Launcher", "pt": "Aplicativos", "es": "Aplicaciones"},
+    "screenshot": {"en": "Screenshot", "pt": "Captura", "es": "Captura"},
+    "close_win": {"en": "Close win", "pt": "Fechar jan.", "es": "Cerrar vent."},
+    "overview": {"en": "Overview", "pt": "Visão geral", "es": "Vista general"},
+    "browser": {"en": "Browser", "pt": "Navegador", "es": "Navegador"},
+    "sysmon": {"en": "Monitor", "pt": "Monitor", "es": "Monitor"},
+    "workspaces": {"en": "Workspaces", "pt": "Workspaces", "es": "Espacios"},
+    "tile": {"en": "Tile", "pt": "Lado a lado", "es": "Mosaico"},
 })
+
+
+def linux(lang: str) -> Page:
+    """Desktop shortcuts tailored for Linux (X11 and Wayland)."""
+    p = Page(id="linux", name=_t(lang, "linux"), icon="terminal", accent="#22c55e", platform="linux")
+    c = st("#0f2a1d", "#07130d", "#22c55e")
+    p.keys = [
+        Slot(label=_t(lang, "terminal"), icon="square-terminal", action=hk("win+enter"), style=c),
+        Slot(label=_t(lang, "explorer"), icon="folder-open", action={"type": "open", "target": "~"},
+             style=st("#3a2a05", "#1a1302", "#facc15")),
+        Slot(label=_t(lang, "launcher"), icon="search", action=hk("win+space"), style=st("#1d2b53", "#0b1020", "#5b8cff")),
+        Slot(label=_t(lang, "screenshot"), icon="camera", action=hk("printscreen"),
+             style=st("#2a1240", "#12081c", "#c084fc")),
+        Slot(label=_t(lang, "clipboard"), icon="clipboard-list", action=hk("win+v"), style=BLUE),
+        Slot(label=_t(lang, "sysmon"), icon="activity", action=hk("ctrl+alt+t"), style=st("#062a33", "#03161b", "#22d3ee")),
+        Slot(label=_t(lang, "browser"), icon="globe", action={"type": "open", "target": "https://"}, style=BLUE),
+        Slot(label=_t(lang, "overview"), icon="layout-grid", action=hk("win"), style=c),
+        Slot(label=_t(lang, "close_win"), icon="circle-x", action=hk("alt+f4"),
+             style=st("#3a0d14", "#1a0609", "#f43f5e")),
+        Slot(label=_t(lang, "lock"), icon="lock", action=hk("win+l"),
+             style=st("#3a0d14", "#1a0609", "#f43f5e")),
+    ]
+    p.zones = [
+        Slot(label=_t(lang, "workspaces"), icon="panels-top-left", style=SLATE, action=hk("win")),
+        Slot(label=_t(lang, "zoom"), icon="zoom-in", style=SLATE, action=hk("ctrl+0")),
+        Slot(label=_t(lang, "tile"), icon="columns-2", style=SLATE, action=hk("win+up")),
+        Slot(widget=w("page_name"), style=PAGE_NAME_ZONE_STYLE, action={"type": "page", "target": "menu"}),
+    ]
+    p.knobs = [
+        Knob(left=hk("ctrl+win+left"), right=hk("ctrl+win+right"), press=hk("win")),
+        Knob(left=hk("ctrl+minus"), right=hk("ctrl+equal"), press=hk("ctrl+0")),
+        Knob(left=hk("win+left"), right=hk("win+right"), press=hk("win+up")),
+        _nav("daily"),
+    ]
+    return p
 
 
 def ets2_bus(lang: str) -> Page:
@@ -676,8 +721,8 @@ def ets2_bus(lang: str) -> Page:
     return p
 
 
-NEW_PAGES.update({"ai": ai_page, "ets2": ets2, "ets2_trip": ets2_trip, "beamng": beamng, "sounds": sounds_page,
-                  "cs2": cs2_page, "ets2_bus": ets2_bus})
+NEW_PAGES.update({"linux": linux, "ai": ai_page, "ets2": ets2, "ets2_trip": ets2_trip, "beamng": beamng,
+                  "sounds": sounds_page, "cs2": cs2_page, "ets2_bus": ets2_bus})
 NEW_RULES = [{"process": "eurotrucks2.exe", "page": "ets2"}, {"process": "amtrucks.exe", "page": "ets2"},
              {"process": "BeamNG.drive.x64.exe", "page": "beamng"}, {"process": "cs2.exe", "page": "cs2"}]
 

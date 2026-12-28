@@ -16,6 +16,33 @@ import psutil
 log = logging.getLogger(__name__)
 
 
+_CPU_SENSOR_KEYS = ("k10temp", "coretemp", "zenpower", "cpu_thermal", "acpitz")
+_GPU_SENSOR_KEYS = ("amdgpu", "nouveau", "radeon", "i915", "xe")
+
+
+def read_linux_temps() -> tuple[float | None, float | None]:
+    """Read (cpu_temp, gpu_temp) in Celsius via psutil.sensors_temperatures() when available."""
+    fn = getattr(psutil, "sensors_temperatures", None)
+    if fn is None:
+        return None, None
+    try:
+        sensors = fn() or {}
+    except (OSError, AttributeError):
+        return None, None
+    cpu_t = gpu_t = None
+    for key in _CPU_SENSOR_KEYS:
+        entries = sensors.get(key)
+        if entries:
+            cpu_t = float(entries[0].current)
+            break
+    for key in _GPU_SENSOR_KEYS:
+        entries = sensors.get(key)
+        if entries:
+            gpu_t = float(entries[0].current)
+            break
+    return cpu_t, gpu_t
+
+
 class SystemStats:
     def __init__(self):
         self.data: dict = {"cpu": 0.0, "ram": 0.0, "ram_used_gb": 0.0, "gpu": None, "gpu_temp": None,
@@ -49,6 +76,12 @@ class SystemStats:
             self.data.update(cpu=psutil.cpu_percent(None), ram=vm.percent, ram_used_gb=vm.used / 2**30,
                              net_down=(now.bytes_recv - last.bytes_recv) / dt,
                              net_up=(now.bytes_sent - last.bytes_sent) / dt)
+            if sys.platform.startswith("linux"):
+                cpu_t, gpu_t = read_linux_temps()
+                if cpu_t is not None:
+                    self.data["cpu_temp"] = cpu_t
+                if gpu_t is not None and self._gpu_proc is None:
+                    self.data["gpu_temp"] = gpu_t
             last, last_t = now, t
 
     def _gpu_loop(self) -> None:

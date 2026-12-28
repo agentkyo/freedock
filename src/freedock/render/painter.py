@@ -76,7 +76,7 @@ class Visual:
 ANIMATIONS: dict[str, float] = {
     "pulse": 1.6, "breathe": 3.0, "glow": 2.2, "shimmer": 2.6, "rainbow": 4.0, "blink": 0.8,
     "float": 2.4, "spin": 2.0, "heartbeat": 1.2, "gradient": 6.0, "wave": 2.0, "scan": 1.8,
-    "alert": 0.7, "sparkle": 2.0,
+    "alert": 0.7, "sparkle": 2.0, "neon": 2.0, "bounce": 1.4, "glitch": 1.6, "equalizer": 1.2,
 }
 
 
@@ -300,6 +300,43 @@ def _anim_overlay(p: QPainter, v: Visual, rect: QRectF, w: int, h: int) -> None:
             p.setBrush(QColor(255, 255, 255, int(220 * _wave(ph) ** 3)))
             r = 1.2 + 2.2 * _wave(ph)
             p.drawEllipse(QPointF(x, y), r, r)
+    elif a == "neon":
+        # dual-layer neon rim halo pulsing smoothly around the tile edge
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        outer = QColor(acc)
+        outer.setAlpha(int(45 + 115 * _wave(t)))
+        p.setPen(QPen(outer, max(3.5, min(w, h) * 0.06)))
+        p.drawRoundedRect(rect.adjusted(3, 3, -3, -3), min(w, h) * 0.14, min(w, h) * 0.14)
+        inner = QColor(255, 255, 255, int(40 + 100 * _wave(t)))
+        p.setPen(QPen(inner, 1.4))
+        p.drawRoundedRect(rect.adjusted(3, 3, -3, -3), min(w, h) * 0.14, min(w, h) * 0.14)
+    elif a == "glitch":
+        # crisp deterministic horizontal RGB micro-slices
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(3):
+            phase = (t * 5.0 + i * 0.37) % 1.0
+            y = ((math.sin(int(t * 16) * 17.3 + i * 31.7) * 0.5 + 0.5) * 0.8 + 0.08) * h
+            sh = max(2.0, h * (0.025 + 0.02 * (i % 2)))
+            dx = (1 if i % 2 == 0 else -1) * w * 0.08 * math.sin(phase * 2 * math.pi)
+            c = QColor("#22d3ee") if i % 2 == 0 else QColor("#f43f5e")
+            c.setAlpha(int(75 + 95 * abs(math.sin(t * 8 * math.pi + i))))
+            p.setBrush(c)
+            p.drawRect(QRectF(max(0.0, dx), y, w * 0.75, sh))
+    elif a == "equalizer":
+        # 7 animated audio spectrum bars along the bottom edge
+        p.setPen(Qt.PenStyle.NoPen)
+        bars = 7
+        margin = w * 0.12
+        gap = max(2.0, w * 0.025)
+        bw = (w - 2 * margin - (bars - 1) * gap) / bars
+        c = QColor(acc)
+        c.setAlpha(180)
+        p.setBrush(c)
+        for i in range(bars):
+            amp = 0.25 + 0.75 * abs(math.sin(2 * math.pi * t + i * 0.95) * math.cos(math.pi * t * 2 - i * 0.4))
+            bh = max(3.0, h * 0.20 * amp)
+            x = margin + i * (bw + gap)
+            p.drawRoundedRect(QRectF(x, h - bh - h * 0.04, bw, bh), bw / 2, bw / 2)
 
 
 def _anim_border(v: Visual) -> tuple[QColor, float] | None:
@@ -308,6 +345,10 @@ def _anim_border(v: Visual) -> tuple[QColor, float] | None:
         c = QColor(v.accent)
         c.setAlpha(int(60 + 195 * _wave(t)))
         return c, 1.5 + 2.5 * _wave(t)
+    if a == "neon":
+        c = QColor(v.accent)
+        c.setAlpha(int(150 + 105 * _wave(t)))
+        return c, 2.2 + 1.4 * _wave(t)
     if a == "rainbow":
         return QColor.fromHsvF(t % 1.0, 0.85, 1.0), 2.6
     if a == "alert":
@@ -408,6 +449,8 @@ def render(v: Visual, w: int, h: int, fx: Fx | None = None) -> QImage:
         iw, ih = icon_img.width(), icon_img.height()
         if v.anim == "float":
             y += math.sin(2 * math.pi * v.anim_t) * h * 0.04
+        elif v.anim == "bounce":
+            y -= abs(math.sin(math.pi * v.anim_t)) * h * 0.10
         if v.anim in ("spin", "heartbeat"):
             p.save()
             p.translate(x + iw / 2, y + ih / 2)

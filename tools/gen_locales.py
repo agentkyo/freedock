@@ -243,6 +243,8 @@ from locales_v03 import EXTRA3  # noqa: E402
 T.update(EXTRA3)
 from locales_v04 import EXTRA4  # noqa: E402
 T.update(EXTRA4)
+from locales_v05 import EXTRA5  # noqa: E402
+T.update(EXTRA5)
 
 out_dir = Path(__file__).resolve().parent.parent / "src" / "freedock" / "locales"
 out_dir.mkdir(parents=True, exist_ok=True)
