@@ -12,6 +12,9 @@ jitter buffer (~20-60 ms) between the capture and the cable streams.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -33,9 +36,42 @@ LOCAL_IDLE_S = 8.0                # close the headset stream after this long wit
 # "WdmSyncIoctl ... GLE 0x490"): every such call goes through this lock.
 PA_LOCK = threading.RLock()
 
+LINUX_VIRTUAL_SINK = "freedock_virtual_mic"
+LINUX_VIRTUAL_DESC = "FreeDock Virtual Mic"
+
 # render (output) side of known virtual cables, best first
 CABLES = ("CABLE Input", "CABLE In 16ch", "Voicemeeter Input", "VoiceMeeter Input", "VB-Audio Virtual Cable",
-          "Steam Streaming Microphone")
+          "Steam Streaming Microphone", LINUX_VIRTUAL_DESC, LINUX_VIRTUAL_SINK)
+
+
+def ensure_linux_virtual_cable() -> int | None:
+    """Create a PipeWire/PulseAudio virtual null-sink if not already present. Returns loaded module ID or None."""
+    if not shutil.which("pactl"):
+        return None
+    try:
+        out = subprocess.run(["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=3, check=False).stdout
+        if LINUX_VIRTUAL_SINK in out:
+            return None
+        res = subprocess.run(
+            ["pactl", "load-module", "module-null-sink", f"sink_name={LINUX_VIRTUAL_SINK}",
+             f"sink_properties=device.description={LINUX_VIRTUAL_DESC.replace(' ', '_')}"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip().isdigit():
+            return int(res.stdout.strip())
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.debug("linux virtual cable creation failed: %s", exc)
+    return None
+
+
+def teardown_linux_virtual_cable(module_id: int | None) -> None:
+    """Unload a previously created PipeWire/PulseAudio virtual sink module."""
+    if module_id is None or not shutil.which("pactl"):
+        return
+    try:
+        subprocess.run(["pactl", "unload-module", str(module_id)], capture_output=True, text=True, timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 @dataclass
@@ -93,6 +129,7 @@ class Mixer:
         self._sd = None
         self._started = False
         self._house: threading.Thread | None = None
+        self._linux_cable_module: int | None = None
 
     # ---------------------------------------------------------------- devices
     def _sounddevice(self):
@@ -147,11 +184,14 @@ class Mixer:
     @staticmethod
     def cable_capture_name(render_name: str) -> str:
         """What the chat app should pick as its microphone for a given cable render device."""
-        if "steam streaming microphone" in render_name.lower():
+        low = render_name.lower()
+        if LINUX_VIRTUAL_SINK in low or LINUX_VIRTUAL_DESC.lower() in low:
+            return f"Monitor of {LINUX_VIRTUAL_DESC}"
+        if "steam streaming microphone" in low:
             return "Microphone (Steam Streaming Microphone)"
-        if "cable" in render_name.lower():
+        if "cable" in low:
             return "CABLE Output (VB-Audio Virtual Cable)"
-        if "voicemeeter" in render_name.lower():
+        if "voicemeeter" in low:
             return "Voicemeeter Out B1"
         return render_name
 
@@ -187,6 +227,8 @@ class Mixer:
         if self._started:
             return
         self._started = True
+        if sys.platform.startswith("linux") and not os.environ.get("FREEDOCK_NO_AUDIO"):
+            self._linux_cable_module = ensure_linux_virtual_cable()
         with PA_LOCK:
             self._open_mic_bus()
         self._house = threading.Thread(target=self._housekeeping, name="soundboard", daemon=True)
@@ -205,6 +247,9 @@ class Mixer:
         with PA_LOCK:
             self._close_mic_bus()
             self._close_local()
+        if self._linux_cable_module is not None:
+            teardown_linux_virtual_cable(self._linux_cable_module)
+            self._linux_cable_module = None
 
     def _open_mic_bus(self) -> None:
         sd = self._sounddevice()
