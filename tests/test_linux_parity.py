@@ -42,10 +42,15 @@ def test_running_process_names_matches_proton_cmdline():
 
 
 def test_linux_preset_page_exists_and_migrates():
+    from freedock.render.painter import available_icons
+    icons = set(available_icons())
     p = presets.linux("pt")
     assert p.id == "linux"
     assert p.platform == "linux"
     assert len(p.keys) == 10 and len(p.zones) == 4 and len(p.knobs) == 4
+    for slot in (*p.keys, *p.zones):
+        if slot.icon:
+            assert slot.icon in icons, f"missing icon {slot.icon}"
     legacy = Profile(pages=[presets.daily("en")], seen_presets=["daily"])
     assert presets.add_new_presets(legacy, "en") is True
     assert any(pg.id == "linux" for pg in legacy.pages)

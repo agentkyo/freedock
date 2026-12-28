@@ -111,6 +111,7 @@ class SettingsDialog(QDialog):
             self.nav.addItem(item)
             if scroll:
                 wrap = QWidget()
+                wrap.setObjectName("root")
                 wl = QVBoxLayout(wrap)
                 wl.setContentsMargins(20, 16, 20, 16)
                 wl.addWidget(widget)
@@ -121,6 +122,7 @@ class SettingsDialog(QDialog):
                 self.stack.addWidget(sc)
             else:
                 wrap = QWidget()
+                wrap.setObjectName("root")
                 wl = QVBoxLayout(wrap)
                 wl.setContentsMargins(20, 16, 20, 16)
                 wl.addWidget(widget)
@@ -760,7 +762,8 @@ class MainWindow(QMainWindow):
         self.update_banner_btn.clicked.connect(self._install_pending_update)
         h.addWidget(self.update_banner_btn)
         dismiss = QPushButton("×")
-        dismiss.setFixedWidth(28)
+        dismiss.setFixedSize(28, 28)
+        dismiss.setStyleSheet("padding: 0; font-size: 16px;")
         dismiss.clicked.connect(lambda: self.update_banner.setVisible(False))
         h.addWidget(dismiss)
         self.update_banner = bar

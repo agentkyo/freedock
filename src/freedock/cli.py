@@ -41,6 +41,9 @@ def _app(headless: bool):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
+    existing = QGuiApplication.instance()
+    if existing is not None:
+        return existing
     app = (QGuiApplication if headless else QApplication)(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)

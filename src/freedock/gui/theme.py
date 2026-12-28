@@ -18,6 +18,8 @@ QWidget#banner {{
     border-bottom: 1px solid #2f4578;
 }}
 QScrollArea {{ border: none; background: transparent; }}
+QScrollArea > QWidget > QWidget {{ background: #0b0e14; }}
+QScrollArea#panel > QWidget > QWidget {{ background: #121620; }}
 QLabel#h1 {{ font-size: 19px; font-weight: 800; letter-spacing: 0.3px; color: #f4f7fc; }}
 QLabel#h2 {{ font-size: 11px; font-weight: 700; color: #8b95ad; text-transform: uppercase; letter-spacing: 1.1px; padding-top: 8px; }}
 QLabel#muted {{ color: #8b95ad; }}

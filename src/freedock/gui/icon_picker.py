@@ -260,6 +260,7 @@ class IconPicker(QDialog):
             tint_row.addWidget(sw)
         custom_tint = QPushButton("…")
         custom_tint.setFixedSize(26, 22)
+        custom_tint.setStyleSheet("padding: 0;")
         custom_tint.setToolTip(tr("ui.pick_color"))
         custom_tint.clicked.connect(self._pick_custom_tint)
         tint_row.addWidget(custom_tint)
@@ -298,11 +299,18 @@ class IconPicker(QDialog):
         self._update_count()
         self.search.setFocus()
 
+    def _refilter(self) -> None:
+        if hasattr(self.proxy, "beginFilterChange"):
+            self.proxy.beginFilterChange()
+            self.proxy.endFilterChange()
+        else:
+            self.proxy.invalidate()
+
     def set_category(self, category: str) -> None:
         self.proxy.category = category
         for c, btn in self._cat_btns.items():
             btn.setChecked(c == category)
-        self.proxy.invalidateFilter()
+        self._refilter()
         self._update_count()
 
     def set_tint(self, color: str) -> None:
@@ -317,7 +325,7 @@ class IconPicker(QDialog):
 
     def _on_search(self, text: str) -> None:
         self.proxy.query = text.strip().lower()
-        self.proxy.invalidateFilter()
+        self._refilter()
         self._update_count()
 
     def _update_count(self) -> None:
@@ -343,7 +351,7 @@ class IconPicker(QDialog):
             except OSError:
                 pass
         if self.proxy.category == "favorites":
-            self.proxy.invalidateFilter()
+            self._refilter()
             self._update_count()
 
     def _toggle_selected_favorite(self) -> None:

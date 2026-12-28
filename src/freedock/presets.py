@@ -686,7 +686,7 @@ def linux(lang: str) -> Page:
         Slot(label=_t(lang, "sysmon"), icon="activity", action=hk("ctrl+alt+t"), style=st("#062a33", "#03161b", "#22d3ee")),
         Slot(label=_t(lang, "browser"), icon="globe", action={"type": "open", "target": "https://"}, style=BLUE),
         Slot(label=_t(lang, "overview"), icon="layout-grid", action=hk("win"), style=c),
-        Slot(label=_t(lang, "close_win"), icon="x-circle", action=hk("alt+f4"),
+        Slot(label=_t(lang, "close_win"), icon="circle-x", action=hk("alt+f4"),
              style=st("#3a0d14", "#1a0609", "#f43f5e")),
         Slot(label=_t(lang, "lock"), icon="lock", action=hk("win+l"),
              style=st("#3a0d14", "#1a0609", "#f43f5e")),
