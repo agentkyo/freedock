@@ -22,12 +22,13 @@ def test_find_linux_usb_devnodes(tmp_path):
 def test_linux_usb_restart_calls_ioctl(tmp_path):
     fake_node = tmp_path / "usb001"
     fake_node.write_bytes(b"")
+    fake_fcntl = MagicMock()
     with patch("sys.platform", "linux"), \
          patch.object(usbreset, "find_linux_usb_devnodes", return_value=[fake_node]), \
-         patch("fcntl.ioctl", create=True) as ioctl:
+         patch.dict("sys.modules", {"fcntl": fake_fcntl}):
         assert usbreset.restart(N4) is True
-        assert ioctl.call_count == 1
-        assert ioctl.call_args.args[1] == usbreset.USBDEVFS_RESET
+        assert fake_fcntl.ioctl.call_count == 1
+        assert fake_fcntl.ioctl.call_args.args[1] == usbreset.USBDEVFS_RESET
 
 
 def test_running_process_names_matches_proton_cmdline():

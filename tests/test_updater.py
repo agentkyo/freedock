@@ -1,6 +1,7 @@
 """Tests for GitHub Releases auto-updater engine and Settings defaults."""
 import hashlib
 import json
+import sys
 import zipfile
 from unittest.mock import patch
 
@@ -96,7 +97,8 @@ def test_apply_update_appimage_atomic_replace(tmp_path):
     ok, _msg = updater.apply_update(new_bin, install_kind=updater.InstallKind.APPIMAGE, target_path=target, relaunch=False)
     assert ok is True
     assert target.read_bytes() == b"\x7fELFnew-version"
-    assert target.stat().st_mode & 0o111
+    if sys.platform != "win32":
+        assert target.stat().st_mode & 0o111
 
 
 def test_apply_rejects_corrupt_archive_and_validates_win_zip(tmp_path):
