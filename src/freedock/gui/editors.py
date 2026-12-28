@@ -1,20 +1,20 @@
 """Reusable editor widgets: colour button, hotkey recorder, icon picker, action & widget forms."""
 from __future__ import annotations
 
-import json
 from functools import lru_cache
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QSize, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
+                               QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QPlainTextEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import actions as act
 from ..actions import Field
 from ..i18n import tr
-from ..render.painter import ICON_DIR, available_icons, icon_image
+from ..render.painter import icon_image
 from ..widgets import WIDGETS
+from .icon_picker import IconPicker  # noqa: F401 - re-exported for callers
 
 
 # --------------------------------------------------------------------------- small widgets
@@ -118,83 +118,6 @@ class KeyCaptureEdit(QWidget):
             self.edit.setText("+".join(parts))
             self.btn.setChecked(False)
             self.changed.emit(self.edit.text())
-
-
-# --------------------------------------------------------------------------- icons
-@lru_cache(maxsize=1)
-def _icon_tags() -> dict[str, str]:
-    try:
-        tags = json.loads((ICON_DIR / "tags.json").read_text(encoding="utf-8"))
-        return {k: " ".join(v) for k, v in tags.items()}
-    except (OSError, ValueError):
-        return {}
-
-
-class _IconModel(QAbstractListModel):
-    def __init__(self):
-        super().__init__()
-        self.names = available_icons()
-        self.tags = _icon_tags()
-        self._cache: dict[str, QIcon] = {}
-
-    def rowCount(self, parent=QModelIndex()):
-        return len(self.names)
-
-    def data(self, index, role):
-        name = self.names[index.row()]
-        if role == Qt.ItemDataRole.DecorationRole:
-            if name not in self._cache:
-                img = icon_image(name, "#e6e9f0", 36)
-                self._cache[name] = QIcon(QPixmap.fromImage(img)) if img else QIcon()
-            return self._cache[name]
-        if role == Qt.ItemDataRole.ToolTipRole:
-            return name
-        if role == Qt.ItemDataRole.UserRole:
-            return f"{name} {self.tags.get(name, '')}"
-        return None
-
-
-class IconPicker(QDialog):
-    def __init__(self, parent=None, current: str | None = None):
-        super().__init__(parent)
-        self.setWindowTitle(tr("ui.choose_icon"))
-        self.resize(640, 560)
-        self.choice: str | None = current
-        lay = QVBoxLayout(self)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText(tr("ui.search_icons"))
-        lay.addWidget(self.search)
-        self.model = _IconModel()
-        self.proxy = QSortFilterProxyModel()
-        self.proxy.setSourceModel(self.model)
-        self.proxy.setFilterRole(Qt.ItemDataRole.UserRole)
-        self.proxy.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.view = QListView()
-        self.view.setViewMode(QListView.ViewMode.IconMode)
-        self.view.setIconSize(QSize(36, 36))
-        self.view.setGridSize(QSize(64, 64))
-        self.view.setUniformItemSizes(True)
-        self.view.setResizeMode(QListView.ResizeMode.Adjust)
-        self.view.setModel(self.proxy)
-        lay.addWidget(self.view, 1)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        clear = bb.addButton(tr("ui.no_icon"), QDialogButtonBox.ButtonRole.ResetRole)
-        lay.addWidget(bb)
-        self.search.textChanged.connect(self.proxy.setFilterFixedString)
-        self.view.doubleClicked.connect(self._accept_index)
-        bb.accepted.connect(lambda: self._accept_index(self.view.currentIndex()))
-        bb.rejected.connect(self.reject)
-        clear.clicked.connect(self._clear)
-        self.search.setFocus()
-
-    def _accept_index(self, idx) -> None:
-        if idx.isValid():
-            self.choice = self.model.names[self.proxy.mapToSource(idx).row()]
-            self.accept()
-
-    def _clear(self) -> None:
-        self.choice = None
-        self.accept()
 
 
 # --------------------------------------------------------------------------- forms
